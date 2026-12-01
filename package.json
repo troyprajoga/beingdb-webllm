@@ -15,7 +15,8 @@
     "benchmark:matrix": "node eval/scripts/benchmark-matrix.mjs",
     "models": "node eval/scripts/models.mjs",
     "compare": "node eval/scripts/compare.mjs",
-    "export-results": "node eval/scripts/export-results.mjs"
+    "export-results": "node eval/scripts/export-results.mjs",
+    "report": "node eval/scripts/report.mjs"
   },
   "dependencies": {
     "@mlc-ai/web-llm": "^0.2.85"

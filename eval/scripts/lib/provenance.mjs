@@ -135,6 +135,12 @@ export function memorySnapshot() {
     snap.swapUsedBytes = total !== null && free !== null ? total - free : null;
     const avail = kb("MemAvailable");
     snap.freePercent = avail !== null ? Math.round((100 * avail) / os.totalmem()) : null;
+  } else if (os.platform() === "win32") {
+    // The page file is Windows' swap.
+    const pf = windowsInfo({ fresh: true })?.pageFile;
+    snap.swapTotalBytes = pf?.allocatedMB != null ? pf.allocatedMB * 2 ** 20 : null;
+    snap.swapUsedBytes = pf?.usedMB != null ? pf.usedMB * 2 ** 20 : null;
+    snap.freePercent = Math.round((100 * os.freemem()) / os.totalmem());
   }
   return snap;
 }
@@ -169,6 +175,52 @@ export function hostInfo() {
     info.osProductVersion = read("/etc/os-release")?.match(/^PRETTY_NAME="?([^"\n]+)/m)?.[1] ?? null;
   } else if (info.platform === "win32") {
     info.osProductVersion = os.version?.() ?? null;
+    const w = windowsInfo();
+    if (w) {
+      info.hardwareModel = [w.manufacturer, w.model].filter(Boolean).join(" ") || null;
+      info.osProductVersion = [w.osCaption, w.osBuild && `build ${w.osBuild}`].filter(Boolean).join(" ") || info.osProductVersion;
+      info.power = { source: w.batteryStatus == null ? "AC Power (no battery)" : [1, 4, 5].includes(w.batteryStatus) ? "Battery Power" : "AC Power", batteryStatus: w.batteryStatus, powerPlan: w.powerPlan };
+      info.gpus = w.gpus;
+      // GPU timeout (TDR) in seconds; null = Windows default (2 s). Long prefills on a
+      // laptop GPU can exceed 2 s and reset the device (DXGI_ERROR_DEVICE_HUNG).
+      info.tdrDelayS = w.tdrDelay;
+      info.pageFile = w.pageFile;
+    }
   }
   return info;
+}
+
+// Windows has no sysctl or /sys: ask CIM/WMI and the registry once, through PowerShell.
+const WINDOWS_PS = `
+$ErrorActionPreference = 'SilentlyContinue'
+$cs = Get-CimInstance Win32_ComputerSystem
+$os = Get-CimInstance Win32_OperatingSystem
+$bat = Get-CimInstance Win32_Battery | Select-Object -First 1
+$pf = Get-CimInstance Win32_PageFileUsage
+$gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { [pscustomobject]@{ name = $_.Name; driverVersion = $_.DriverVersion; adapterRamBytes = $_.AdapterRAM } })
+$tdr = (Get-ItemProperty 'HKLM:\\System\\CurrentControlSet\\Control\\GraphicsDrivers' -Name TdrDelay).TdrDelay
+$plan = (powercfg /getactivescheme) -replace '^.*\\((.*)\\)\\s*$', '$1'
+[pscustomobject]@{
+  manufacturer = $cs.Manufacturer; model = $cs.Model; osCaption = $os.Caption; osBuild = $os.BuildNumber
+  batteryStatus = $(if ($bat) { [int]$bat.BatteryStatus } else { $null })
+  powerPlan = "$plan"; tdrDelay = $tdr; gpus = $gpus
+  pageFile = $(if ($pf) { [pscustomobject]@{ allocatedMB = ($pf | Measure-Object AllocatedBaseSize -Sum).Sum; usedMB = ($pf | Measure-Object CurrentUsage -Sum).Sum } } else { $null })
+} | ConvertTo-Json -Compress -Depth 4`;
+
+let windowsCache;
+export function windowsInfo({ fresh = false } = {}) {
+  if (os.platform() !== "win32") return null;
+  if (windowsCache !== undefined && !fresh) return windowsCache;
+  try {
+    const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PS], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 20000,
+      windowsHide: true,
+    });
+    windowsCache = JSON.parse(out.trim());
+  } catch {
+    windowsCache = null;
+  }
+  return windowsCache;
 }

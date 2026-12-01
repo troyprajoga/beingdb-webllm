@@ -1,0 +1,22 @@
+[
+ {
+  "id": "Llama-3.2-1B-Instruct-q4f16_1-MLC",
+  "label": "Llama 3.2 1B (Meta)"
+ },
+ {
+  "id": "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+  "label": "Llama 3.2 3B (Meta, baseline)"
+ },
+ {
+  "id": "gemma-2-2b-it-q4f16_1-MLC",
+  "label": "Gemma 2 2B (Google)"
+ },
+ {
+  "id": "Phi-3.5-mini-instruct-q4f16_1-MLC",
+  "label": "Phi-3.5 mini 3.8B (Microsoft)"
+ },
+ {
+  "id": "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
+  "label": "SmolLM2 1.7B (Hugging Face)"
+ }
+]

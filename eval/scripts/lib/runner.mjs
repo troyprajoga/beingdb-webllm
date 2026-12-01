@@ -5,11 +5,13 @@
 //   <output>/<runId>/questions.jsonl one record per trial x question (full evidence)
 //   <output>/<runId>/summary.json    per-trial and aggregate metrics
 //   <output>/<runId>/browser.log     page console
+//   <output>/<runId>/resources.jsonl host RAM / GPU memory samples (1 per second, tagged by phase)
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { root, startServer } from "../../../scripts/lib/server.mjs";
 import { hostInfo, memorySnapshot, provenance, vendorPaths } from "./provenance.mjs";
+import { ResourceSampler } from "./resources.mjs";
 import { loadSuite, DEFAULT_QUESTIONS } from "./suite.mjs";
 import { aggregate } from "./summary.mjs";
 import { RESULT_SCHEMA, RESULTS_DIR, groupByTrial } from "./runs.mjs";
@@ -304,7 +306,9 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     beingdb: null,
     warnings,
     summary: null,
-    files: { questions: "questions.jsonl", summary: "summary.json", browserLog: "browser.log" },
+    // Measured from outside the browser while the run is going (see resources.mjs).
+    resources: null,
+    files: { questions: "questions.jsonl", summary: "summary.json", browserLog: "browser.log", resources: "resources.jsonl" },
   };
   const save = () => writeFileSync(path.join(dir, "run.json"), JSON.stringify(meta, null, 1));
   for (const [name, r] of Object.entries(meta.provenance.repositories))
@@ -312,6 +316,8 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
   if (nonDefault.length) warnings.push(`non-default settings: ${nonDefault.join(", ")} (not the baseline configuration)`);
   if (host.power?.source === "Battery Power") warnings.push("running on battery power: performance may be reduced");
   if (host.power?.lowPowerMode) warnings.push("macOS Low Power Mode is on: performance will be reduced");
+  if (host.platform === "win32" && host.tdrDelayS == null)
+    warnings.push("Windows GPU timeout (TdrDelay) is the 2 s default: long prefills can reset the GPU (DXGI_ERROR_DEVICE_HUNG); see docs/toolkit.md");
   const mem = meta.environment.observed.memoryAtStart;
   if (mem.swapUsedBytes > 2 ** 30) warnings.push(`${(mem.swapUsedBytes / 2 ** 30).toFixed(1)} GB of swap in use at start: close other applications for representative timings`);
   if (o.headless) warnings.push("headless browser: WebGPU may be unavailable or software-rendered; check environment.observed.browser.webgpu");
@@ -323,6 +329,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
 
   let server;
   let context;
+  let sampler = null;
   const records = [];
   try {
     server = await ensureServer(o.port);
@@ -387,6 +394,12 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     log(`Browser ${meta.browser.product ?? env.browser.userAgent}; WebGPU ${gpuInfo?.vendor ?? "?"} / ${gpuInfo?.architecture ?? "?"}${gpuInfo?.description ? ` (${gpuInfo.description})` : ""}`);
     save();
 
+    // Idle baseline for memory: a few samples with the page ready and no model loaded.
+    sampler = new ResourceSampler();
+    await sampler.start();
+    await new Promise((r) => setTimeout(r, 3000));
+    sampler.setPhase("load");
+
     const generation = { seed: o.seed, maxTokens: o.maxTokens, repetitionPenalty: o.repetitionPenalty, topP: o.topP };
     if (o.cold) log("Cold-cache run: deleting this model from the browser cache first (it will be downloaded again).");
     const load = await page.evaluate(([id, opts]) => window.bench.loadModel(id, opts), [o.model, { generation, cold: o.cold }]);
@@ -407,6 +420,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     };
     save();
 
+    sampler.setPhase("smoke");
     const smoke = await page.evaluate((n) => window.bench.smoke({ maxRepairs: n }), o.repairAttempts);
     meta.model.smoke = smoke;
     if (!smoke.ok)
@@ -420,11 +434,13 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
       return { dir, status: meta.status, meta };
     }
     if (o.warmup) {
+      sampler.setPhase("warmup");
       meta.model.warmup = await page.evaluate(() => window.bench.warmup());
       log(`Warm-up done (${meta.model.warmup.map((w) => `${fmt(w.ms / 1000, 1)} s`).join(", ")})`);
     }
 
     meta.status = "running";
+    sampler.setPhase("questions");
     save();
     let consecutiveErrors = 0;
     for (let trial = 1; trial <= o.runs; trial++) {
@@ -469,6 +485,16 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     log(`\n${meta.status.toUpperCase()}: ${e.message}`);
   } finally {
     meta.finishedAt = new Date().toISOString();
+    if (sampler) {
+      sampler.stop();
+      writeFileSync(path.join(dir, "resources.jsonl"), sampler.samples.map((x) => JSON.stringify(x)).join("\n") + "\n");
+      meta.resources = sampler.summary();
+      const pk = meta.resources.peak;
+      log(
+        `Peak memory above idle: RAM ${pk.ramAboveIdleMB ?? "?"} MB` +
+          (meta.resources.nvidiaSmi ? `, GPU ${pk.gpuMemoryAboveIdleMB ?? "?"} MB (peak ${pk.gpuMemoryUsedMB} of ${meta.resources.gpus?.[0]?.memoryTotalMB ?? "?"} MB)` : " (no nvidia-smi: GPU memory not measured)"),
+      );
+    }
     const mem0 = meta.environment.observed.memoryAtStart;
     const mem1 = (meta.environment.observed.memoryAtEnd = memorySnapshot());
     if (mem0.swapUsedBytes !== null && mem1.swapUsedBytes !== null && mem1.swapUsedBytes - mem0.swapUsedBytes > 256 * 2 ** 20)
