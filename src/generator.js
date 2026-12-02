@@ -7,7 +7,8 @@ import { isGpuLost } from "./errors.js";
 export const DEFAULT_MODEL = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
 
 // topP undefined = the model's own mlc-chat-config default (irrelevant at temperature 0).
-export const DEFAULT_GENERATION = { seed: 1, maxTokens: 200, repetitionPenalty: 1.0, topP: undefined };
+// contextWindow undefined = the model's WebLLM default (4096 for the small models).
+export const DEFAULT_GENERATION = { seed: 1, maxTokens: 200, repetitionPenalty: 1.0, topP: undefined, contextWindow: undefined };
 
 export const prebuiltModels = () => webllm.prebuiltAppConfig.model_list;
 
@@ -41,7 +42,9 @@ export class WebLLMGenerator {
   async load(onProgress) {
     const t = performance.now();
     this.onProgress = onProgress;
-    this.engine = await webllm.CreateMLCEngine(this.modelId, { initProgressCallback: onProgress });
+    // A larger KV cache (context window) changes memory use, not the model or its decoding.
+    const chatOpts = this.options.contextWindow ? { context_window_size: this.options.contextWindow } : undefined;
+    this.engine = await webllm.CreateMLCEngine(this.modelId, { initProgressCallback: onProgress }, chatOpts);
     this.loadMs = performance.now() - t;
     return this.loadMs;
   }

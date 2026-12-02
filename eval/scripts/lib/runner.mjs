@@ -39,6 +39,7 @@ export const DEFAULTS = {
   probe: false,
   allowSoftwareGpu: false,
   questionTimeout: 600,
+  contextWindow: undefined,
   condition: "baseline",
   output: RESULTS_DIR,
   questions: DEFAULT_QUESTIONS,
@@ -46,7 +47,7 @@ export const DEFAULTS = {
 };
 
 // Settings that change what the model is asked or how it decodes.
-const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids"];
+const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "contextWindow"];
 // Settings that change how replies are checked and repaired (not the prompt or decoding).
 const PIPELINE_KEYS = ["repairPolicy"];
 
@@ -285,6 +286,8 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
         topPSource: o.topP === undefined ? "model default (mlc-chat-config; see model.load.chatConfig.top_p)" : "command line",
         maxTokens: o.maxTokens,
         repetitionPenalty: o.repetitionPenalty,
+        // KV-cache size requested from WebLLM (null = model default); the resolved value is resolvedModelDefaults.context_window_size.
+        contextWindow: o.contextWindow ?? null,
         modelSpecificRequest: null,
       },
       grammar: {
@@ -400,7 +403,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     await new Promise((r) => setTimeout(r, 3000));
     sampler.setPhase("load");
 
-    const generation = { seed: o.seed, maxTokens: o.maxTokens, repetitionPenalty: o.repetitionPenalty, topP: o.topP };
+    const generation = { seed: o.seed, maxTokens: o.maxTokens, repetitionPenalty: o.repetitionPenalty, topP: o.topP, contextWindow: o.contextWindow };
     if (o.cold) log("Cold-cache run: deleting this model from the browser cache first (it will be downloaded again).");
     const load = await page.evaluate(([id, opts]) => window.bench.loadModel(id, opts), [o.model, { generation, cold: o.cold }]);
     meta.model.load = load;

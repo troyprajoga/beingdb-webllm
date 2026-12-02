@@ -25,6 +25,7 @@ export const OPTIONS = {
   "repair-policy": { type: "string" },
   "db-guided-repair": { type: "boolean" },
   "question-timeout": { type: "string" },
+  "context-window": { type: "string" },
   machine: { type: "string" },
   notes: { type: "string" },
   condition: { type: "string" },
@@ -66,6 +67,8 @@ export const HELP = `Options (defaults reproduce the run-8 baseline configuratio
                                            empty result never triggers a model call (run 11)
   --db-guided-repair        same as --repair-policy db-guided
   --question-timeout <s>    abort the run if one question takes longer [${DEFAULTS.questionTimeout}]
+  --context-window <n>      KV-cache size in tokens passed to WebLLM [model default, 4096]; the prompt plus
+                            repairs needs ~4,000-4,500 tokens depending on the tokenizer
   --warmup                  compile both grammars and run 2 example questions before timing
   --cold                    delete this model from the browser cache first (measures a cold download)
   --probe                   only check compatibility, load the model and run one smoke generation
@@ -99,6 +102,7 @@ export function toOptions(values) {
         ? undefined
         : resolveRepairPolicy({ repairPolicy: values["repair-policy"], dbGuided: values["db-guided-repair"] }),
     questionTimeout: num(values["question-timeout"]),
+    contextWindow: num(values["context-window"]),
     machine: values.machine,
     notes: values.notes,
     condition: values.condition,
@@ -110,6 +114,7 @@ export function toOptions(values) {
   };
   for (const [k, v] of Object.entries(o)) if (typeof v === "number" && !Number.isFinite(v)) throw new Error(`--${k}: not a number`);
   if (o.seed !== undefined && !Number.isInteger(o.seed)) throw new Error("--seed must be an integer");
+  if (o.contextWindow !== undefined && !(Number.isInteger(o.contextWindow) && o.contextWindow >= 1024)) throw new Error("--context-window must be an integer >= 1024");
   if (o.runs !== undefined && !(Number.isInteger(o.runs) && o.runs >= 1)) throw new Error("--runs must be a positive integer");
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 }

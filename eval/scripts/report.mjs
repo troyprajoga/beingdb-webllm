@@ -4,6 +4,7 @@
 //   npm run report                                  every complete run under eval/results/benchmarks/
 //   npm run report -- <run dir> <run dir> ...        only these runs
 //   npm run report -- --out eval/results/report     output folder [eval/results/report]
+//   npm run report -- --condition toolkit-v2         only runs with this --condition label
 //   npm run report -- --include-partial              also use --ids runs (marked partial)
 //
 // Writes report.csv (one row per group) and report.html (charts + table; open it
@@ -18,7 +19,7 @@ import { aggregate } from "./lib/summary.mjs";
 import { root } from "../../scripts/lib/server.mjs";
 
 const { values, positionals } = parseArgs({
-  options: { out: { type: "string" }, "include-partial": { type: "boolean" }, help: { type: "boolean", short: "h" } },
+  options: { out: { type: "string" }, condition: { type: "string" }, "include-partial": { type: "boolean" }, help: { type: "boolean", short: "h" } },
   allowPositionals: true,
 });
 if (values.help) {
@@ -66,13 +67,17 @@ for (const p of paths) {
     skipped.push(`${path.basename(run.path)}: status ${m.status}`);
     continue;
   }
+  if (values.condition && m.labels?.condition !== values.condition) {
+    skipped.push(`${path.basename(run.path)}: condition ${m.labels?.condition}`);
+    continue;
+  }
   if (m.suite?.partial && !values["include-partial"]) {
     skipped.push(`${path.basename(run.path)}: partial (--ids) run`);
     continue;
   }
   const host = m.environment?.observed?.host;
   const machine = m.labels?.machine || host?.hardwareModel || "unknown machine";
-  const key = [m.model.id, machine, m.labels?.condition ?? "", m.suite?.id ?? ""].join("\u0000");
+  const key = [m.model.id, machine, m.labels?.condition ?? "", m.suite?.id ?? "", m.model.load?.chatConfig?.context_window_size ?? ""].join("\u0000");
   const g = groups.get(key) ?? { model: m.model.id, label: m.model.label, machine, condition: m.labels?.condition ?? null, suite: m.suite?.id, runs: [], trials: [] };
   g.runs.push(run);
   g.trials.push(...run.byTrial);
@@ -132,6 +137,7 @@ const rows = [...groups.values()].map((g) => {
     median_prompt_tokens: t.model.firstAttemptPromptTokens?.median ?? null,
     median_prefill_tok_s: round(t.model.firstAttemptPrefillTokPerS?.median),
     median_decode_tok_s: round(t.model.decodeTokPerS?.median),
+    context_window: uniq(metas.map((m) => m.model.load?.chatConfig?.context_window_size)).join(";") || null,
     model_calls_per_question: round(t.model.calls / (total * agg.trials), 2),
     load_s_cached: sec(median(loads.filter((l) => l.cachedAtLoad).map((l) => l.loadMs))),
     load_s_download: sec(median(loads.filter((l) => !l.cachedAtLoad).map((l) => l.loadMs))),
