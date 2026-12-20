@@ -219,3 +219,88 @@ fires on 18 of the 19 answerable ones. Llama 3.2 3B, proven-only repairs:
 | `pruned-ref` (examples and note) | 0/19 | 15/19 | 7/7 |
 
 The note makes the model refuse ordinary synonyms ("bankrolled", "lengthy").
+
+## Experiment 2: fine-tuned models (LoRA)
+
+A reference point for prompt tuning: Llama 3.2 1B and 3B fine-tuned on synthetic pairs built
+from this database, then run in the browser with a short prompt (`--prompt tuned`, about 700
+tokens, no retrieved examples). Scripts are in `eval/finetune/`. Models, training data and
+runs stay outside git.
+
+1. `make-data.mjs` writes 5,109 question and query pairs (4,909 for training, 200 for
+   validation). Every query is run in BeingDB. Rows that match a dev, held-out or probe
+   question, by conditions or by wording, are dropped.
+2. `train.py` trains LoRA adapters (rank 16, learning rate 2e-4, 2 epochs) and merges them.
+   On an RTX 4060 laptop GPU (8 GB) the 1B took 54 minutes and the 3B 168 minutes. The 3B
+   used 4-bit base weights, batch 2 and 4 accumulation steps.
+3. `to_mlc.py` writes the merged model in WebLLM's format, using the base model's shard
+   layout. `src/local-models.js` registers the results, served from `vendor/models/`.
+
+```powershell
+# in the folder that holds models/, data/, runs/ and mlc/
+python train.py --model models/Llama-3.2-3B-Instruct --data data --out runs/3b --four-bit --batch 2 --accum 4
+python to_mlc.py --prebuilt mlc/base-3b --hf runs/3b/merged --out mlc/tuned-3b
+```
+
+All rows: proven-only repairs, 6,144-token context, q4f16_1, one run each.
+
+| Model and prompt | Dev | Probe | Wrongly refused (probe) | Median s per question (dev) |
+|---|---|---|---|---|
+| 1B fine-tuned, `tuned` | 13/20 | 18/26 | 0/19 | 0.7 |
+| 3B fine-tuned, `tuned` | 15/20 | 22/26 | 0/19 | 1.8 |
+| 3B untuned, `tuned` | 3/20 | 7/26 | 19/19 | 1.7 |
+| 3B untuned, `pruned-dyn-plus` | 13/20 | 11/26 | 2/19 | 5.1 |
+
+The models were trained on this one database, so they are not expected to work on another
+without retraining.
+
+## Experiment 2: final test
+
+The 46 held-out questions, run once per setup on 20 December 2026 after tuning had finished
+(`--split test --final`). Llama 3.2 3B q4f16_1, proven-only repairs, 6,144-token context,
+BeingDB 0.5.8, RTX 4060 laptop GPU. No setup in this table should be tuned further against
+these questions.
+
+| Setup | Correct | Easy | Medium | Hard | Unsupported | Median s per question |
+|---|---|---|---|---|---|---|
+| Baseline, `run14` | 27/46 | 10/12 | 9/17 | 2/9 | 6/8 | 8.5 |
+| Chosen prompt, `pruned-dyn-plus` | 27/46 | 8/12 | 13/17 | 1/9 | 5/8 | 5.1 |
+| Fine-tuned 3B, `tuned` | 29/46 | 11/12 | 11/17 | 3/9 | 4/8 | 1.8 |
+
+Accuracy is the same within chance (exact McNemar test: fine-tuned against chosen prompt,
+8 gained, 6 lost, p = 0.79; chosen prompt against baseline, 5 gained, 5 lost, p = 1). The
+gain is time: about 1.7 times faster with the chosen prompt and 4.7 times with the
+fine-tuned model. The higher dev and probe scores of the fine-tuned model did not carry
+over in full.
+
+The baseline row is the held-out part of the same day's 66-question run below. Earlier
+baseline runs (7 November to 2 December, older Chrome and BeingDB) scored 28/46 on the same
+questions at 9.5 to 10.7 s.
+
+## Quantisation
+
+All 66 questions, 20 December 2026, proven-only repairs, 6,144-token context, one run each.
+This is a measurement, not tuning. `q4` means 4-bit weights and `q0` unquantised 16-bit
+weights; `f16` and `f32` are the precision of the calculation. Memory is the peak GPU memory
+above idle.
+
+| Model and prompt | Precision | Correct | Answerable | Unsupported | Median s per question | GPU memory |
+|---|---|---|---|---|---|---|
+| Llama 3B, `run14` | q4f16 | 39/66 | 31/55 | 8/11 | 8.5 | 2.9 GB |
+| Llama 3B, `run14` | q4f32 | 42/66 | 34/55 | 8/11 | 13.4 | 3.8 GB |
+| Llama 1B, `run14` | q4f16 | 5/66 | 2/55 | 3/11 | 3.5 | 1.2 GB |
+| Llama 1B, `run14` | q0f16 | 19/66 | 17/55 | 2/11 | 3.8 | 2.9 GB |
+| Fine-tuned 1B, `tuned` | q4f16 | 41/66 | 36/55 | 5/11 | 0.8 | 1.2 GB |
+| Fine-tuned 1B, `tuned` | q0f16 | 43/66 | 38/55 | 5/11 | 0.9 | 2.9 GB |
+
+- 4-bit weights cost the untuned 1B accuracy (exact McNemar p = 0.001). For the fine-tuned
+  1B the difference is within chance (p = 0.63).
+- The two 3B rows both have 4-bit weights and differ only in calculation precision; that
+  difference is within chance (p = 0.45). WebLLM 0.2.89 has no 16-bit Llama 3.2 3B, so the
+  effect of 4-bit weights on the 3B is not measured.
+- The 1B and the fine-tuned 1B used different prompts, so compare rows within a model.
+
+To convert a q0f16 model, pass `to_mlc.py` a `--prebuilt` folder holding MLC's
+`mlc-chat-config.json`, tokenizer files and `ndarray-cache.json`, with a copy of the last one
+named `tensor-cache.json`. Converting the untouched 1B this way gives files identical to
+MLC's (all 49 checksums match).
