@@ -7,8 +7,10 @@ Writes the adapter, the merged fp16 model and train-log.json. The text of each e
 exactly what WebLLM builds in the browser (MLC's llama-3_1 template), not the Hugging Face
 chat template, which adds a date preamble WebLLM does not.
 """
-import argparse, json, math, random, time
+import argparse, json, math, os, random, time
 from pathlib import Path
+
+os.environ["USE_HUB_KERNELS"] = "NO"  # transformers 5 otherwise downloads kernels that need Linux
 
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training

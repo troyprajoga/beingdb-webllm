@@ -3,6 +3,7 @@
 // Face, via WebLLM's prebuilt config), cached by the browser and run locally on WebGPU.
 import * as webllm from "../vendor/web-llm/index.js";
 import { isGpuLost } from "./errors.js";
+import { withLocalModels } from "./local-models.js";
 
 export const DEFAULT_MODEL = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
 
@@ -10,7 +11,8 @@ export const DEFAULT_MODEL = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
 // contextWindow undefined = the model's WebLLM default (4096 for the small models).
 export const DEFAULT_GENERATION = { seed: 1, maxTokens: 200, repetitionPenalty: 1.0, topP: undefined, contextWindow: undefined };
 
-export const prebuiltModels = () => webllm.prebuiltAppConfig.model_list;
+export const prebuiltModels = () => withLocalModels(webllm.prebuiltAppConfig.model_list);
+const appConfig = () => ({ ...webllm.prebuiltAppConfig, model_list: prebuiltModels() });
 
 // Request fields added for particular model families; reported in benchmark configs.
 export function modelSpecificRequest(modelId) {
@@ -34,11 +36,11 @@ export class WebLLMGenerator {
   }
 
   isCached() {
-    return webllm.hasModelInCache(this.modelId);
+    return webllm.hasModelInCache(this.modelId, appConfig());
   }
 
   deleteFromCache() {
-    return webllm.deleteModelAllInfoInCache(this.modelId);
+    return webllm.deleteModelAllInfoInCache(this.modelId, appConfig());
   }
 
   // The resolved mlc-chat-config (model defaults + WebLLM overrides) once loaded.
@@ -52,7 +54,7 @@ export class WebLLMGenerator {
     this.mark = this.popn = null; // they belong to one engine
     // A larger KV cache (context window) changes memory use, not the model or its decoding.
     const chatOpts = this.options.contextWindow ? { context_window_size: this.options.contextWindow } : undefined;
-    this.engine = await webllm.CreateMLCEngine(this.modelId, { initProgressCallback: onProgress }, chatOpts);
+    this.engine = await webllm.CreateMLCEngine(this.modelId, { initProgressCallback: onProgress, appConfig: appConfig() }, chatOpts);
     this.loadMs = performance.now() - t;
     return this.loadMs;
   }

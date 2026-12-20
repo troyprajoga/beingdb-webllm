@@ -20,6 +20,7 @@ import { ANALYSIS_VERSION } from "../../src/analysis.js";
 import { REPAIR_POLICIES, MAX_DETERMINISTIC_PASSES, resolveRepairPolicy } from "../../../src/pipeline.js";
 import { variantNames, GRAMMARS, DEFAULT_GRAMMAR } from "../../../src/prompt-variants.js";
 import { SIGNALS, parseSignals } from "../../../src/cascade.js";
+import { withLocalModels } from "../../../src/local-models.js";
 import { splitIds } from "./split.mjs";
 
 
@@ -116,7 +117,7 @@ function checkVendor() {
 
 async function modelRecord(modelId) {
   const { prebuiltAppConfig } = await import("@mlc-ai/web-llm");
-  return prebuiltAppConfig.model_list.find((m) => m.model_id === modelId) ?? null;
+  return withLocalModels(prebuiltAppConfig.model_list).find((m) => m.model_id === modelId) ?? null;
 }
 
 function withTimeout(promise, ms, what) {
