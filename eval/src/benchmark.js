@@ -264,6 +264,7 @@ window.bench = {
         systemSha256: await sha256(prompt.systemFor(item.question)),
         shownInFull: prompt.selection(item.question),
         retrievedExamples: prompt.examplesFor(item.question)?.map(({ id, score }) => ({ id, score })) ?? null,
+        gaps: prompt.gapsFor(item.question),
       };
     record.page = {
       started,

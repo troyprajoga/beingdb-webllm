@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildSchema } from "../src/schema.js";
 import { EXAMPLES } from "../src/prompt.js";
-import { buildPromptVariant, needsPool, variantNames } from "../src/prompt-variants.js";
+import { buildPromptVariant, variantNames } from "../src/prompt-variants.js";
 import { buildRetriever, features } from "../src/retrieve.js";
 import { splitIds } from "../eval/scripts/lib/split.mjs";
 import { loadSuite } from "../eval/scripts/lib/suite.mjs";
@@ -14,7 +14,7 @@ import { loadBeingDB } from "../eval/node-beingdb.mjs";
 const linked = loadBeingDB();
 const pool = JSON.parse(readFileSync(POOL_FILE, "utf8")).examples;
 const suite = loadSuite("eval/questions-v4.json");
-const dynamic = variantNames().filter(needsPool);
+const dynamic = variantNames().filter((n) => n.startsWith("pruned-dyn"));
 
 test("the example pool is exactly the dev questions, no held-out one", () => {
   assert.deepEqual(pool, devExamples());

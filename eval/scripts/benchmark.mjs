@@ -58,7 +58,8 @@ export const HELP = `Options (defaults reproduce the run-8 baseline configuratio
                             test = the 46 held-out ones, refused unless --final is also given
   --final                   confirm a --split test run (final scores only, after tuning)
   --prompt <variant>        prompt variant: run14 (baseline), pruned, pruned-lean,
-                            pruned-dyn, pruned-dyn-plus (retrieved dev examples) [run14]
+                            pruned-dyn, pruned-dyn-plus (retrieved dev examples),
+                            pruned-ref-ex, pruned-ref-note, pruned-ref (refusals) [run14]
                             (src/prompt-variants.js; see: node eval/show-prompt.mjs --prompt <variant>)
   --output <dir>            where run directories are written [eval/results/benchmarks]
   --seed <n>                [${DEFAULTS.seed}]

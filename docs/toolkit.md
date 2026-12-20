@@ -120,3 +120,22 @@ the 20 dev questions only (`eval/splits/exp2-dev-examples.json`, written by
 `node eval/scripts/make-dev-examples.mjs`), and a question never retrieves itself
 (leave-one-out), so on dev each question has a pool of 19. Each question record
 lists the retrieved ids and scores under `prompt.retrievedExamples`.
+
+## Experiment 2, step 3: refusing unsupported questions
+
+Three variants, each on top of `pruned-dyn-plus`:
+
+| Variant | More refusal examples | Schema-gap note |
+|---|---|---|
+| `pruned-ref-ex` | yes | no |
+| `pruned-ref-note` | no | yes |
+| `pruned-ref` | yes | yes |
+
+- Refusal examples: 3 more fixed ones (a condition on a count, twice; a property no
+  predicate records), and the retrieved examples always include the most similar
+  unsupported dev question (leave-one-out).
+- Schema-gap note (`src/gaps.js`): question words that no predicate's name, roles or
+  description mentions are listed after the question, e.g. `(No predicate mentions: price.)`.
+  Examples get the same note, and one rule explains it. It is computed from the live
+  pack; the only word list is general English. The words found are recorded in
+  `prompt.gaps`.

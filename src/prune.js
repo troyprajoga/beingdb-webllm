@@ -52,7 +52,7 @@ export function stem(word) {
 const PRIOR = 1;
 // Two stems are one word family when they share a prefix of at least 5 letters
 // that covers all of the shorter one but at most its last 2 letters.
-function sameFamily(a, b) {
+export function sameFamily(a, b) {
   if (a === b) return true;
   const [s, l] = a.length <= b.length ? [a, b] : [b, a];
   if (s.length < 5) return false;

@@ -12,6 +12,12 @@
 //   pruned-dyn   pruned, with the 15 fixed examples replaced by the 3 fixed UNSUPPORTED ones
 //                plus the 6 pool questions most like the question (src/retrieve.js).
 //   pruned-dyn-plus  pruned, all 15 fixed examples kept, plus the 4 most similar pool questions.
+//   Step 3 (refusals), all on top of pruned-dyn-plus:
+//   pruned-ref-ex    REFUSAL_EXAMPLES added to the fixed examples, and the retrieved ones
+//                    always include the most similar unsupported pool question.
+//   pruned-ref-note  every question (asked or example) is followed by the words no predicate
+//                    mentions, if any (src/gaps.js), and one rule says how to use that note.
+//   pruned-ref       both.
 //
 // Retrieved examples come only from the pool passed in (benchmarks: the 20 dev
 // questions, eval/splits/exp2-dev-examples.json), never the question itself.
@@ -23,6 +29,7 @@ import { buildPrompt, parseReply, EXAMPLES, RULES, PROMPT_VERSION } from "./prom
 import { literal } from "./schema.js";
 import { buildLinker } from "./prune.js";
 import { buildRetriever } from "./retrieve.js";
+import { buildGapFinder, gapNote } from "./gaps.js";
 
 export const PROMPT_VARIANTS = {
   run14: { version: PROMPT_VERSION },
@@ -30,6 +37,9 @@ export const PROMPT_VARIANTS = {
   "pruned-lean": { version: "nl2dsl-prompt/exp2-pruned-lean-1", k: 8, exampleFacts: false, restMinFacts: 2 },
   "pruned-dyn": { version: "nl2dsl-prompt/exp2-pruned-dyn-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 6, fixed: "unsupported" } },
   "pruned-dyn-plus": { version: "nl2dsl-prompt/exp2-pruned-dyn-plus-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 4, fixed: "all" } },
+  "pruned-ref-ex": { version: "nl2dsl-prompt/exp2-pruned-ref-ex-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 4, fixed: "all", unsupported: true }, refusals: true },
+  "pruned-ref-note": { version: "nl2dsl-prompt/exp2-pruned-ref-note-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 4, fixed: "all" }, gapNote: true },
+  "pruned-ref": { version: "nl2dsl-prompt/exp2-pruned-ref-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 4, fixed: "all", unsupported: true }, refusals: true, gapNote: true },
 };
 export const DEFAULT_VARIANT = "run14";
 
@@ -41,6 +51,18 @@ const PRUNED_RULES = RULES.replace(
   "If no predicate below records what the question asks about",
   "Only the predicates that best match the question are described in full; the others are listed by name. If no predicate below records what the question asks about",
 );
+
+// One more refusal for each kind RULES calls unsupported: a condition on a count,
+// a condition on a total, and a property no predicate records. Not benchmark questions
+// (test/refusals.test.mjs checks them against the whole suite).
+export const REFUSAL_EXAMPLES = [
+  { q: "Which people taught at at least three colleges?", a: "UNSUPPORTED: Queries cannot filter on a count." },
+  { q: "Which funders supported fewer than four people?", a: "UNSUPPORTED: Queries cannot filter on a count." },
+  { q: "What colour is Mandala?", a: "UNSUPPORTED: No predicate records colours." },
+];
+
+const GAP_RULE = `
+- A question may be followed by a note listing its words that no predicate mentions. If the question asks for one of those things, reply UNSUPPORTED: <reason>. Do not use a different predicate instead. If the word is only part of a name to search for, use contains.`;
 
 export function variantNames() {
   return Object.keys(PROMPT_VARIANTS);
@@ -89,15 +111,25 @@ export function buildPromptVariant(schema, variant = DEFAULT_VARIANT, { db, k, p
       `Other predicates (by name; most have two arguments in the order the name reads):\n${rest.join(", ")}`
     );
   };
-  const system = (question) => `${PRUNED_RULES}\n\n${schemaText(question)}`;
+  const system = (question) => `${PRUNED_RULES}${spec.gapNote ? GAP_RULE : ""}\n\n${schemaText(question)}`;
   const retriever = spec.retrieve ? buildRetriever(pool) : null;
-  const fixed = spec.retrieve?.fixed === "unsupported" ? EXAMPLES.filter((e) => parseReply(e.a).status === "unsupported") : EXAMPLES;
+  const refuses = (e) => parseReply(e.a).status === "unsupported";
+  const fixed = [...(spec.retrieve?.fixed === "unsupported" ? EXAMPLES.filter(refuses) : EXAMPLES), ...(spec.refusals ? REFUSAL_EXAMPLES : [])];
+  const findGaps = spec.gapNote ? buildGapFinder(schema.meta) : null;
+  const gapsFor = (question) => findGaps?.(question) ?? null;
+  const asked = (question) => question + gapNote(gapsFor(question) ?? []);
   // Retrieved examples, best first (null when the variant has none).
-  const examplesFor = (question) => retriever?.select(question, spec.retrieve.k) ?? null;
+  const examplesFor = (question) => {
+    if (!retriever) return null;
+    const ranked = retriever.select(question, pool.length);
+    const top = ranked.slice(0, spec.retrieve.k);
+    const refusal = spec.retrieve.unsupported && !top.some(refuses) ? ranked.find(refuses) : null;
+    return refusal ? [...top, refusal] : top;
+  };
   // The most similar example goes last, next to the question.
   const shotsFor = (question) =>
     [...fixed, ...(examplesFor(question) ?? []).reverse()].flatMap((e) => [
-      { role: "user", content: e.q },
+      { role: "user", content: asked(e.q) },
       { role: "assistant", content: e.a },
     ]);
   const shotChars = (question) => shotsFor(question).reduce((n, m) => n + m.content.length, 0);
@@ -110,9 +142,10 @@ export function buildPromptVariant(schema, variant = DEFAULT_VARIANT, { db, k, p
     // For records and hashes: the system message for a placeholder question.
     system: system("<question>"),
     systemFor: system,
-    messages: (question) => [{ role: "system", content: system(question) }, ...shotsFor(question), { role: "user", content: question }],
+    messages: (question) => [{ role: "system", content: system(question) }, ...shotsFor(question), { role: "user", content: asked(question) }],
     selection,
     examplesFor,
+    gapsFor,
     fixedExamples: fixed.length,
     chars: system("<question>").length + shotChars("<question>"),
     charsFor: (question) => system(question).length + shotChars(question),

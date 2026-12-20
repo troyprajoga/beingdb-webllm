@@ -15,13 +15,18 @@ const NUMBERS = new Set("one two three four five six seven eight nine ten eleven
 
 export const normaliseQuestion = (q) => q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
-// Question -> feature tokens. Capitalised runs after the first word are names.
-export function features(question) {
-  const masked = question
+// Names (capitalised runs after the first word), years, numbers and quoted text -> placeholders.
+export function maskQuestion(question) {
+  return question
     .replace(/["“][^"”]*["”]/g, " qtext ")
     .replace(/(?<=\S\s+)[A-Z][\w'’.-]*(?:\s+(?:of\s+|the\s+)*(?:[A-Z][\w'’.-]*|\d+))*/g, " qname ")
     .replace(/\b\d{4}s?\b/g, " qyear ")
     .replace(/\b\d+\b/g, " qnum ");
+}
+
+// Question -> feature tokens.
+export function features(question) {
+  const masked = maskQuestion(question);
   return (masked.toLowerCase().match(/[a-z0-9]+(?:'s)?/g) || [])
     .filter((w) => !LIGHT.has(w))
     .map((w) => (/^q(text|name|year|num)$/.test(w) ? `<${w.slice(1)}>` : NUMBERS.has(w) ? "<num>" : stem(w)));
