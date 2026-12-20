@@ -172,3 +172,29 @@ Votes reuse the prompt: WebLLM's cache is cut back to just before the question
 (`rewindTo` in `src/generator.js`), so an extra vote takes ~0.6 s instead of ~5.5 s here.
 Each run first checks that a reused prompt gives the same greedy reply as a full read
 and turns reuse off if not (`model.promptReuse` in run.json).
+
+## Experiment 2, step 6: fast model first
+
+`--escalate-to <model>` makes `--model` answer first and passes the question to the
+second model only when a warning sign fires (`src/cascade.js`). Both models stay loaded.
+
+| `--escalate-on` | Fires when |
+|---|---|
+| `failed` | the fast model has no valid query after its repairs |
+| `empty` | BeingDB returned nothing, or a count of 0 |
+| `confidence` | a token of the final reply had a log probability below `--min-logprob` (write `--min-logprob=-1`) |
+| `disagree` | a second, sampled reply gives another result; only asked when nothing else fired |
+
+- The second model's answer stands, unless it has no valid query and the fast model does.
+- `--fast-repairs 0` passes the question on at the first BeingDB error.
+- Each question records `cascade.escalated`, `cascade.fired`, `cascade.answeredBy`, and each
+  model's own answer, score and time under `cascade.models`.
+- Token probabilities: WebLLM divides by the temperature first, so at temperature 0 they are
+  all 1. With `confidence` on, the greedy reply is taken at temperature 1 with a tiny top-p.
+
+```
+npm run benchmark -- --model gemma-2-2b-it-q4f16_1-MLC \
+  --escalate-to Llama-3.2-3B-Instruct-q4f16_1-MLC --escalate-on failed,empty,confidence \
+  --prompt pruned-ref --repair-policy proven-only --context-window 6144 \
+  --questions eval/questions-v4.json --split dev
+```
