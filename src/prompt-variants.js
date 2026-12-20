@@ -18,6 +18,8 @@
 //   pruned-ref-note  every question (asked or example) is followed by the words no predicate
 //                    mentions, if any (src/gaps.js), and one rule says how to use that note.
 //   pruned-ref       both.
+//   tuned        for a fine-tuned model (eval/finetune): one line of instructions, the 10 best
+//                predicates with their description, the other names. No rules, no examples.
 //
 // Retrieved examples come only from the pool passed in (benchmarks: the 20 dev
 // questions, eval/splits/exp2-dev-examples.json), never the question itself.
@@ -41,8 +43,11 @@ export const PROMPT_VARIANTS = {
   "pruned-ref-ex": { version: "nl2dsl-prompt/exp2-pruned-ref-ex-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 4, fixed: "all", unsupported: true }, refusals: true },
   "pruned-ref-note": { version: "nl2dsl-prompt/exp2-pruned-ref-note-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 4, fixed: "all" }, gapNote: true },
   "pruned-ref": { version: "nl2dsl-prompt/exp2-pruned-ref-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 4, fixed: "all", unsupported: true }, refusals: true, gapNote: true },
+  tuned: { version: "nl2dsl-prompt/exp2-tuned-1", k: 10, exampleFacts: false, restMinFacts: 1, short: true },
 };
 export const DEFAULT_VARIANT = "run14";
+
+const SHORT_RULES = "Translate the question into a BeingDB query. Reply with only the query, or UNSUPPORTED: <reason> if no predicate records the answer.";
 
 // Unary predicates with at least this many facts are the pack's types (person, work, ...);
 // the same threshold as schema.js's classes.
@@ -124,6 +129,7 @@ export function buildPromptVariant(schema, variant = DEFAULT_VARIANT, { db, k, p
       .filter((p) => !shown.has(p.name) && p.count >= spec.restMinFacts)
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
       .map((p) => p.name);
+    if (spec.short) return `Likely predicates:\n${picked.map(fullLine).join("\n")}\n\nOther predicates: ${[...typeNames, ...rest].join(", ")}`;
     return (
       `Types: ${typeLine}\n\n` +
       `Predicates that best match this question, with argument roles, a description${spec.exampleFacts ? " and a real example fact" : ""}:\n` +
@@ -131,10 +137,10 @@ export function buildPromptVariant(schema, variant = DEFAULT_VARIANT, { db, k, p
       `Other predicates (by name; most have two arguments in the order the name reads):\n${rest.join(", ")}`
     );
   };
-  const system = (question) => `${PRUNED_RULES}${spec.gapNote ? GAP_RULE : ""}\n\n${schemaText(question)}`;
+  const system = (question) => `${spec.short ? SHORT_RULES : PRUNED_RULES}${spec.gapNote ? GAP_RULE : ""}\n\n${schemaText(question)}`;
   const retriever = spec.retrieve ? buildRetriever(pool) : null;
   const refuses = (e) => parseReply(e.a).status === "unsupported";
-  const fixed = [...(spec.retrieve?.fixed === "unsupported" ? EXAMPLES.filter(refuses) : EXAMPLES), ...(spec.refusals ? REFUSAL_EXAMPLES : [])];
+  const fixed = spec.short ? [] : [...(spec.retrieve?.fixed === "unsupported" ? EXAMPLES.filter(refuses) : EXAMPLES), ...(spec.refusals ? REFUSAL_EXAMPLES : [])];
   const findGaps = spec.gapNote ? buildGapFinder(schema.meta) : null;
   const gapsFor = (question) => findGaps?.(question) ?? null;
   const asked = (question) => question + gapNote(gapsFor(question) ?? []);

@@ -36,7 +36,7 @@ test("linked: pruned variants are shorter, deterministic and keep examples, gram
   const base = buildPrompt(schema);
   const q = "Who funded Peter Donebauer?";
   let previous = Infinity;
-  for (const name of variantNames().filter((n) => n !== "run14" && !needsPool(n))) {
+  for (const name of variantNames().filter((n) => !["run14", "tuned"].includes(n) && !needsPool(n))) {
     const v = buildPromptVariant(schema, name, { db });
     const m = v.messages(q);
     assert.ok(v.charsFor(q) < 0.65 * base.chars, `${name}: ${v.charsFor(q)} chars`);
