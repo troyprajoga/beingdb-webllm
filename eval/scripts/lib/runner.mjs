@@ -19,6 +19,7 @@ import { modelSpecificRequest } from "../../../src/generator.js";
 import { ANALYSIS_VERSION } from "../../src/analysis.js";
 import { REPAIR_POLICIES, MAX_DETERMINISTIC_PASSES, resolveRepairPolicy } from "../../../src/pipeline.js";
 import { variantNames, GRAMMARS, DEFAULT_GRAMMAR } from "../../../src/prompt-variants.js";
+import { SIGNALS, parseSignals } from "../../../src/cascade.js";
 import { splitIds } from "./split.mjs";
 
 
@@ -52,6 +53,11 @@ export const DEFAULTS = {
   voteTemperature: 0.7,
   // Record the probability of each reply token (Experiment 2, step 6).
   confidence: false,
+  // Cascade (Experiment 2, step 6): a stronger model that answers when a warning sign fires.
+  escalateTo: undefined,
+  escalateOn: SIGNALS,
+  minLogprob: -1,
+  fastRepairs: undefined,
   condition: "baseline",
   output: RESULTS_DIR,
   questions: DEFAULT_QUESTIONS,
@@ -59,7 +65,7 @@ export const DEFAULTS = {
 };
 
 // Settings that change what the model is asked or how it decodes.
-const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "split", "contextWindow", "promptVariant", "grammar", "votes", "voteTemperature"];
+const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "split", "contextWindow", "promptVariant", "grammar", "votes", "voteTemperature", "escalateTo", "escalateOn", "minLogprob", "fastRepairs"];
 // Settings that change how replies are checked and repaired (not the prompt or decoding).
 const PIPELINE_KEYS = ["repairPolicy"];
 
@@ -243,6 +249,16 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
   if (!(o.browser in CHANNELS)) throw new BenchmarkError("setup_failed", `--browser must be one of ${Object.keys(CHANNELS).join(", ")}`);
   const record = await modelRecord(o.model);
   if (!record) throw new BenchmarkError("setup_failed", `${o.model} is not in the installed WebLLM prebuilt model list; see: npm run models`);
+  if (o.escalateTo) {
+    if (!(await modelRecord(o.escalateTo))) throw new BenchmarkError("setup_failed", `--escalate-to ${o.escalateTo} is not in the installed WebLLM prebuilt model list`);
+    if (o.votes > 1) throw new BenchmarkError("setup_failed", "use --escalate-to or --votes, not both");
+    try {
+      o.escalateOn = parseSignals(o.escalateOn);
+    } catch (e) {
+      throw new BenchmarkError("setup_failed", e.message);
+    }
+    o.confidence ||= o.escalateOn.includes("confidence");
+  }
   checkVendor();
 
   let suite;
@@ -322,6 +338,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
         repairAfterValidationError: "query_only (when every predicate exists), else query_or_unsupported",
       },
       pipeline: pipelineConfig(o),
+      cascade: o.escalateTo ? { strongModel: o.escalateTo, signals: o.escalateOn, minLogprob: o.minLogprob, fastRepairs: o.fastRepairs ?? o.repairAttempts } : null,
       prompt: null,
       analysisVersion: ANALYSIS_VERSION,
       nonDefault,
@@ -457,7 +474,20 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
         smoke.error ? `smoke generation failed: ${smoke.error}` : `context window ${smoke.contextWindow} is too small (~${smoke.estimatedTokensNeeded} tokens needed with ${o.repairAttempts} repairs)`,
       );
     log(`Smoke generation OK (${smoke.usage?.prompt_tokens} prompt tokens, context window ${smoke.contextWindow ?? "?"}, ${fmt(smoke.ms / 1000, 1)} s)`);
-    if (o.votes > 1) {
+    if (o.escalateTo) {
+      // The backup model stays loaded next to the fast one (no model switch per question).
+      sampler.setPhase("model_load_strong");
+      log(`Loading the backup model ${o.escalateTo}…`);
+      const strongLoad = await page.evaluate(([id, opts]) => window.bench.loadModel(id, opts), [o.escalateTo, { generation: { ...generation, confidence: false }, role: "strong" }]);
+      meta.model.strong = { id: o.escalateTo, load: strongLoad, smoke: null };
+      save();
+      if (!strongLoad.ok) throw new BenchmarkError("setup_failed", `backup model load failed: ${strongLoad.error}`);
+      log(`Backup model loaded in ${fmt(strongLoad.loadMs / 1000, 1)} s`);
+      sampler.setPhase("smoke_strong");
+      const s = (meta.model.strong.smoke = await page.evaluate((n) => window.bench.smoke({ maxRepairs: n, role: "strong" }), o.repairAttempts));
+      if (!s.ok) throw new BenchmarkError("setup_failed", `backup model smoke generation failed: ${s.error ?? "context window too small"}`);
+    }
+    if (o.votes > 1 || (o.escalateTo && o.escalateOn.includes("disagree"))) {
       const r = (meta.model.promptReuse = await page.evaluate(() => window.bench.checkRewind()));
       log(`Prompt reuse between votes: ${r.rewound && r.same ? `on, same greedy reply (full read ${fmt(r.fullMs / 1000, 1)} s, reused ${fmt(r.rewoundMs / 1000, 1)} s)` : `off (${r.disabled ?? "not rewound"}); every vote reads the whole prompt`}`);
     }
@@ -485,7 +515,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
           rec = await withTimeout(
             page.evaluate(([it, opts]) => window.bench.runQuestion(it, opts), [
               item,
-              { maxRepairs: o.repairAttempts, temperature: o.temperature, repairTemperature: o.repairTemperature, repairPolicy: o.repairPolicy, label, votes: o.votes, voteTemperature: o.voteTemperature },
+              { maxRepairs: o.repairAttempts, temperature: o.temperature, repairTemperature: o.repairTemperature, repairPolicy: o.repairPolicy, label, votes: o.votes, voteTemperature: o.voteTemperature, cascade: o.escalateTo ? { signals: o.escalateOn, minLogprob: o.minLogprob, fastRepairs: o.fastRepairs ?? o.repairAttempts } : null },
             ]),
             o.questionTimeout * 1000,
             `question ${item.id}`,

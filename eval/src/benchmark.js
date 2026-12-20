@@ -5,6 +5,7 @@ import { setupDatabase } from "../../src/setup.js";
 import { WebLLMGenerator, prebuiltModels } from "../../src/generator.js";
 import { ask } from "../../src/pipeline.js";
 import { askVoting } from "../../src/vote.js";
+import { askCascade } from "../../src/cascade.js";
 import { analyseQuestion, analyseError, buildAnalysisContext, sha256 } from "./analysis.js";
 import { EXAMPLES, RULES } from "../../src/prompt.js";
 import { needsPool } from "../../src/prompt-variants.js";
@@ -142,7 +143,8 @@ window.bench = {
     };
   },
 
-  async loadModel(modelId, { generation = {}, cold = false } = {}) {
+  // role "strong": the backup model of a cascade, loaded next to the main one.
+  async loadModel(modelId, { generation = {}, cold = false, role = "generator" } = {}) {
     await ready;
     const gen = new WebLLMGenerator(modelId, generation);
     const cachedBefore = await gen.isCached();
@@ -167,7 +169,7 @@ window.bench = {
       log(`Model load failed: ${e.message}`);
       return { ok: false, error: String(e.message || e), cachedBefore, cachedAtLoad, progressEvents: events };
     }
-    state.generator = gen;
+    state[role] = gen;
     const phases = {};
     for (const e of events) {
       const p = (phases[phaseOf(e.text)] ??= { firstMs: e.ms, lastMs: e.ms, events: 0 });
@@ -206,8 +208,8 @@ window.bench = {
 
   // One generation on a few-shot example question (not an eval question): proves the
   // model runs, compiles the main grammar, and measures the real prompt size.
-  async smoke({ maxRepairs }) {
-    const g = state.generator;
+  async smoke({ maxRepairs, role = "generator" }) {
+    const g = state[role];
     const { prompt } = state;
     const ex = EXAMPLES[0];
     let r;
@@ -245,8 +247,8 @@ window.bench = {
     return state.generator.checkRewind(state.prompt.messages(EXAMPLES[3].q), state.prompt.format);
   },
 
-  async runQuestion(item, { maxRepairs, temperature, repairTemperature, repairPolicy = "model", label, votes = 1, voteTemperature }) {
-    const { db, schema, prompt, ctx, generator } = state;
+  async runQuestion(item, { maxRepairs, temperature, repairTemperature, repairPolicy = "model", label, votes = 1, voteTemperature, cascade = null }) {
+    const { db, schema, prompt, ctx, generator, strong } = state;
     // BeingDB (WasmGC) shares the JS heap with WebLLM and the analysis code. Collecting their
     // garbage just before each pipeline BeingDB call keeps GC pauses out of the timed call.
     // gc() exists only when the browser runs with --js-flags=--expose-gc (the runner sets it).
@@ -260,7 +262,7 @@ window.bench = {
     let record;
     try {
       const options = { question: item.question, generator, db: pipelineDb, schema, prompt, maxRepairs, temperature, repairTemperature, repairPolicy };
-      const run = votes > 1 ? await askVoting({ ...options, votes, voteTemperature }) : await ask(options);
+      const run = cascade ? await askCascade({ ...options, ...cascade, strong }) : votes > 1 ? await askVoting({ ...options, votes, voteTemperature }) : await ask(options);
       record = await analyseQuestion({ item, run, db, schema, ctx });
       if (run.voting) {
         // Score every candidate too (after the timed part), so smaller numbers of votes can be read off one run.
@@ -288,6 +290,28 @@ window.bench = {
           });
         }
         record.voting = { ...voting, candidates };
+      }
+      if (run.cascade) {
+        // Score each model's own answer too (after the timed part).
+        const { runs, ...cascadeInfo } = run.cascade;
+        const models = {};
+        for (const [name, r] of Object.entries(runs)) {
+          if (!r) continue;
+          const a = await analyseQuestion({ item, run: r, db, schema, ctx });
+          models[name] = {
+            outcome: r.outcome,
+            correct: item.reference ? !!a.score.correct : r.outcome === "unsupported",
+            failure: a.failure?.category ?? null,
+            replies: r.attempts.map((x) => x.raw),
+            dsl: r.attempts.at(-1).reply.dsl ?? null,
+            rows: r.attempts.at(-1).db?.response.count ?? null,
+            confidence: r.attempts.map((x) => x.confidence ?? null),
+            callMs: r.attempts.map((x) => x.llmMs),
+            totalMs: r.totalMs,
+            modelCalls: r.calls.model,
+          };
+        }
+        record.cascade = { ...cascadeInfo, models };
       }
     } catch (e) {
       log(`${item.id}: ${e.message}`);
@@ -323,7 +347,9 @@ window.bench = {
   },
 
   async unload() {
-    await state.generator?.engine.unload();
-    state.generator = null;
+    for (const role of ["generator", "strong"]) {
+      await state[role]?.engine.unload();
+      state[role] = null;
+    }
   },
 };
