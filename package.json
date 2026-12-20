@@ -19,7 +19,7 @@
     "report": "node eval/scripts/report.mjs"
   },
   "dependencies": {
-    "@mlc-ai/web-llm": "^0.2.85"
+    "@mlc-ai/web-llm": "^0.2.89"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

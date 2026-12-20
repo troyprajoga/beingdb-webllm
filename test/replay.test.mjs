@@ -45,6 +45,29 @@ const FIXTURES = { "20261006T135634Z": "run9-model", "20261006T164839Z": "run10-
 const recordsOf = (prefix) =>
   readFileSync(new URL(`../eval/test/fixtures/${FIXTURES[prefix]}/questions.jsonl`, import.meta.url), "utf8").trim().split("\n").map(JSON.parse);
 
+// Validation errors newer BeingDB reports on queries the recorded runs saw:
+// 0.5.6 also rejects a find or order by variable that no pattern binds (e.g.
+// one used only inside not or in a comparison), with their hints, and 0.5.7 a
+// comparison variable bound only in an optional or another either branch.
+// Such lines are dropped unless the recording has them.
+const NEWER_VALIDATION_LINES = [
+  /^- 'find' projects unbound variable \w+$/,
+  /^- 'order by' references unbound variable \w+$/,
+  /^- Comparison uses variable \w+, which has no value where the comparison runs; /,
+  /^Every find variable must appear in a clause; remove it or add the clause that binds it\.$/,
+  /^An order by variable must appear in a clause; remove the order by or bind it\.$/,
+];
+function withoutNewerValidation(now, was) {
+  if (now === null || was === null) return now;
+  const recorded = new Set(was.split("\n"));
+  return now
+    .split("\n")
+    .filter((l) => recorded.has(l) || !NEWER_VALIDATION_LINES.some((re) => re.test(l)))
+    .join("\n");
+}
+const recordedMessages = (r, rec) =>
+  r.attempts.map((a, i) => withoutNewerValidation(a.feedback ?? null, rec.attempts[i]?.feedback ?? null));
+
 // Where BeingDB proves no repair, proven-only must be run 9: replaying Run 9's
 // recorded replies, every such question reproduces Run 9 exactly.
 test("proven-only without a proven repair is exactly run 9 (Run 9 replay)", async () => {
@@ -56,7 +79,7 @@ test("proven-only without a proven repair is exactly run 9 (Run 9 replay)", asyn
     same++;
     assert.equal(r.outcome, rec.outcome, `${id} outcome`);
     assert.deepEqual(generator.calls.map((c) => c.grammar), rec.attempts.map((a) => a.grammar), `${id} grammars`);
-    assert.deepEqual(r.attempts.map((a) => a.feedback ?? null), rec.attempts.map((a) => a.feedback), `${id} repair messages`);
+    assert.deepEqual(recordedMessages(r, rec), rec.attempts.map((a) => a.feedback), `${id} repair messages`);
     assert.deepEqual(r.attempts.map((a) => a.db?.status ?? null), rec.attempts.map((a) => a.beingdb?.status ?? null), `${id} BeingDB status`);
   }
   assert.ok(same >= 40, `${same} questions without a proven repair`);
@@ -75,6 +98,7 @@ const NEWER_DIAGNOSTIC_LINE = /^- No \w+ fact has a value at argument \d+ satisf
 const CONTAINS_HINT = / Values there contain ".*?" \(.*?\): put a variable there and add \w+ contains ".*?"\./;
 function assertRecordedMessage(now, was, label) {
   if (now !== null) now = now.split("\n").map((l) => l.replace(CONTAINS_HINT, "")).join("\n");
+  now = withoutNewerValidation(now, was);
   if (now === was || now === null || was === null) return assert.equal(now, was, label);
   const nowLines = now.split("\n");
   const wasLines = was.split("\n");
@@ -90,6 +114,20 @@ function assertRecordedMessage(now, was, label) {
   assert.equal(k, wasLines.length, `${label}: recorded lines missing`);
   assert.ok(nowLines.some((l) => NEWER_DIAGNOSTIC_LINE.test(l)), `${label}: differs without a newer diagnostic`);
 }
+// Recorded queries that failed at run time and BeingDB 0.5.6+ now rejects at
+// validation: m03's second query compares Year, which no pattern binds.
+const NOW_INVALID = new Set(["m03/1"]);
+// Such an attempt stops after its diagnose instead of also executing.
+function expectedEfficiency(rec, id) {
+  let attempt = -1;
+  const path = rec.efficiency.path.filter((step) => {
+    if (step === "diagnose") attempt++;
+    return !(step === "execute" && NOW_INVALID.has(`${id}/${attempt}`));
+  });
+  const dropped = rec.efficiency.path.length - path.length;
+  const { beingdb, execute } = rec.efficiency.calls;
+  return { path, calls: { ...rec.efficiency.calls, beingdb: beingdb - dropped, execute: execute - dropped } };
+}
 test("db-guided repair reproduces Run 10 exactly from its recorded replies", async () => {
   const records = recordsOf("20261006T164839Z");
   assert.equal(records.length, 50);
@@ -99,11 +137,22 @@ test("db-guided repair reproduces Run 10 exactly from its recorded replies", asy
     assert.equal(r.outcome, rec.outcome, `${id} outcome`);
     assert.deepEqual(generator.calls.map((c) => c.grammar), rec.attempts.map((a) => a.grammar), `${id} grammars`);
     assert.equal(r.attempts.length, rec.attempts.length, `${id} attempts`);
-    r.attempts.forEach((a, i) => assertRecordedMessage(a.feedback ?? null, rec.attempts[i].feedback ?? null, `${id} repair message ${i}`));
+    r.attempts.forEach((a, i) => {
+      if (!NOW_INVALID.has(`${id}/${i}`))
+        return assertRecordedMessage(a.feedback ?? null, rec.attempts[i].feedback ?? null, `${id} repair message ${i}`);
+      assert.equal(rec.attempts[i].beingdb?.status, "error", `${id}/${i} recorded as a run-time error`);
+      assert.equal(a.db?.status, "invalid", `${id}/${i} now rejected at validation`);
+      assert.match(a.feedback, /^- Comparison uses variable Year, which has no value where the comparison runs; /m);
+    });
     assert.deepEqual(r.attempts.map((a) => a.reply.dsl ?? null), rec.attempts.map((a) => a.reply.dsl ?? null), `${id} judged queries`);
-    assert.deepEqual(r.attempts.map((a) => a.db?.status ?? null), rec.attempts.map((a) => a.beingdb?.status ?? null), `${id} BeingDB status`);
-    assert.deepEqual(r.path, rec.efficiency.path, `${id} path`);
-    assert.deepEqual(r.calls, rec.efficiency.calls, `${id} calls`);
+    assert.deepEqual(
+      r.attempts.map((a) => a.db?.status ?? null),
+      rec.attempts.map((a, i) => (NOW_INVALID.has(`${id}/${i}`) ? "invalid" : a.beingdb?.status ?? null)),
+      `${id} BeingDB status`,
+    );
+    const expected = expectedEfficiency(rec, id);
+    assert.deepEqual(r.path, expected.path, `${id} path`);
+    assert.deepEqual(r.calls, expected.calls, `${id} calls`);
     assert.deepEqual(r.deterministicRepairs, rec.efficiency.deterministicRepairs, `${id} proven repairs`);
   }
 });
@@ -116,7 +165,7 @@ test("with db-guided repair off, Run 9 is reproduced exactly from its recorded r
     assert.equal(r.outcome, rec.outcome, `${id} outcome`);
     assert.equal(r.attempts.length, rec.attempts.length, `${id} attempts`);
     assert.deepEqual(generator.calls.map((c) => c.grammar), rec.attempts.map((a) => a.grammar), `${id} grammars`);
-    assert.deepEqual(r.attempts.map((a) => a.feedback ?? null), rec.attempts.map((a) => a.feedback), `${id} repair messages`);
+    assert.deepEqual(recordedMessages(r, rec), rec.attempts.map((a) => a.feedback), `${id} repair messages`);
     assert.deepEqual(r.attempts.map((a) => a.db?.status ?? null), rec.attempts.map((a) => a.beingdb?.status ?? null), `${id} BeingDB status`);
   }
 });

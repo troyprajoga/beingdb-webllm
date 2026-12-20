@@ -99,7 +99,7 @@ test("linked beingdb-wasm: annotations reach the system prompt and repairs", asy
   const line = prompt.system.split("\n").find((l) => l.startsWith("created_by("));
   assert.equal(
     line,
-    "created_by(Work, Artist): Relates a work to the artist or artist group who made it.  e.g. created_by(static_acceleration, david_critchley)",
+    "created_by(Work, Artist): Relates a work to the artist or artist group who made it.  e.g. created_by(contortions, mike_stubbs)",
   );
   assert.equal(schema.stats.describedInText, schema.stats.detailed, "every main predicate is described");
   // The interactive page, eval page and benchmark all send prompt.messages(question).
