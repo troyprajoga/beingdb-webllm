@@ -102,3 +102,21 @@ npm run prompt:show -- --prompt pruned --question "Who funded Peter Donebauer?"
 npm run benchmark -- --model Llama-3.2-3B-Instruct-q4f16_1-MLC --questions $q --split dev --prompt pruned --repair-policy proven-only --context-window 6144 --machine $m --condition exp2-s1-pruned
 npm run report -- --include-partial
 ```
+
+## Experiment 2, step 2: retrieved few-shot examples
+
+`pruned-dyn` and `pruned-dyn-plus` use the `pruned` system message unchanged and
+change only the examples:
+
+| Variant | Fixed examples | Retrieved per question |
+|---|---|---|
+| `pruned` | all 15 | 0 |
+| `pruned-dyn` | the 3 UNSUPPORTED ones | 6 |
+| `pruned-dyn-plus` | all 15 | 4 |
+
+Retrieval (`src/retrieve.js`) is TF-IDF cosine over word stems with names, years,
+numbers and quoted text masked; the most similar example goes last. The pool is
+the 20 dev questions only (`eval/splits/exp2-dev-examples.json`, written by
+`node eval/scripts/make-dev-examples.mjs`), and a question never retrieves itself
+(leave-one-out), so on dev each question has a pool of 19. Each question record
+lists the retrieved ids and scores under `prompt.retrievedExamples`.

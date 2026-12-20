@@ -6,6 +6,7 @@ import { WebLLMGenerator, prebuiltModels } from "../../src/generator.js";
 import { ask } from "../../src/pipeline.js";
 import { analyseQuestion, analyseError, buildAnalysisContext, sha256 } from "./analysis.js";
 import { EXAMPLES, RULES } from "../../src/prompt.js";
+import { needsPool } from "../../src/prompt-variants.js";
 import { collectEnvironment } from "../../src/environment.js";
 
 const $ = (id) => document.getElementById(id);
@@ -34,7 +35,15 @@ const state = {};
 const ready = (async () => {
   // The runner chooses the prompt variant with ?prompt=<name> (default: run14).
   const promptVariant = new URLSearchParams(location.search).get("prompt") || undefined;
-  const { db, summary, timings, schema, prompt } = await setupDatabase(log, { promptVariant });
+  // Retrieved examples: the dev questions only (no held-out question is in this file).
+  let examplePool;
+  if (needsPool(promptVariant)) {
+    const res = await fetch("./splits/exp2-dev-examples.json");
+    if (!res.ok) throw new Error(`example pool: HTTP ${res.status}`);
+    examplePool = (await res.json()).examples;
+  }
+  const { db, summary, timings, schema, prompt } = await setupDatabase(log, { promptVariant, examplePool });
+  state.examplePool = examplePool ?? null;
   const t = performance.now();
   const ctx = buildAnalysisContext(db, schema);
   timings.analysisContextMs = performance.now() - t;
@@ -50,10 +59,12 @@ async function promptInfo() {
     perQuestion: !!prompt.systemFor,
     k: prompt.k ?? null,
     chars: prompt.chars,
-    fewShotExamples: EXAMPLES.length,
+    fewShotExamples: prompt.fixedExamples ?? EXAMPLES.length,
+    retrievedExamples: prompt.examplesFor("<question>")?.length ?? 0,
     sha256: {
       rules: await sha256(RULES),
       examples: await sha256(JSON.stringify(EXAMPLES)),
+      examplePool: state.examplePool ? await sha256(JSON.stringify(state.examplePool)) : null,
       schemaText: await sha256(schema.text),
       systemPrompt: await sha256(prompt.system),
       messages: await sha256(JSON.stringify(prompt.messages("<question>"))),
@@ -252,6 +263,7 @@ window.bench = {
         chars: prompt.charsFor(item.question),
         systemSha256: await sha256(prompt.systemFor(item.question)),
         shownInFull: prompt.selection(item.question),
+        retrievedExamples: prompt.examplesFor(item.question)?.map(({ id, score }) => ({ id, score })) ?? null,
       };
     record.page = {
       started,

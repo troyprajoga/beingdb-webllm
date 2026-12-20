@@ -4,7 +4,8 @@
 import { parseArgs } from "node:util";
 import { loadBeingDB } from "./node-beingdb.mjs";
 import { buildSchema } from "../src/schema.js";
-import { buildPromptVariant, DEFAULT_VARIANT } from "../src/prompt-variants.js";
+import { readFileSync } from "node:fs";
+import { buildPromptVariant, needsPool, DEFAULT_VARIANT } from "../src/prompt-variants.js";
 
 const { values } = parseArgs({ options: { prompt: { type: "string" }, question: { type: "string" }, grammar: { type: "boolean" } } });
 const variant = values.prompt ?? DEFAULT_VARIANT;
@@ -12,7 +13,7 @@ const question = values.question ?? "<question>";
 const { db } = await loadBeingDB();
 const t = performance.now();
 const schema = buildSchema(db);
-const prompt = buildPromptVariant(schema, variant, { db });
+const prompt = buildPromptVariant(schema, variant, { db, pool: needsPool(variant) ? JSON.parse(readFileSync(new URL("./splits/exp2-dev-examples.json", import.meta.url), "utf8")).examples : undefined });
 for (const m of prompt.messages(question)) console.log(`[${m.role}]\n${m.content}\n`);
 if (values.grammar) console.log(`[grammar]\n${prompt.format.grammar}`);
 const chars = prompt.charsFor ? prompt.charsFor(question) : prompt.chars;

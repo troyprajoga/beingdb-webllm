@@ -57,7 +57,8 @@ export const HELP = `Options (defaults reproduce the run-8 baseline configuratio
   --split dev|test          Experiment 2 split (eval/splits/exp2.json): dev = the 20 tuning questions;
                             test = the 46 held-out ones, refused unless --final is also given
   --final                   confirm a --split test run (final scores only, after tuning)
-  --prompt <variant>        prompt variant: run14 (baseline), pruned, pruned-lean [run14]
+  --prompt <variant>        prompt variant: run14 (baseline), pruned, pruned-lean,
+                            pruned-dyn, pruned-dyn-plus (retrieved dev examples) [run14]
                             (src/prompt-variants.js; see: node eval/show-prompt.mjs --prompt <variant>)
   --output <dir>            where run directories are written [eval/results/benchmarks]
   --seed <n>                [${DEFAULTS.seed}]

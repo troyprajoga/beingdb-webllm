@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildSchema } from "../src/schema.js";
 import { buildPrompt } from "../src/prompt.js";
-import { buildPromptVariant, variantNames } from "../src/prompt-variants.js";
+import { buildPromptVariant, needsPool, variantNames } from "../src/prompt-variants.js";
 import { stem } from "../src/prune.js";
 import { splitIds } from "../eval/scripts/lib/split.mjs";
 import { loadSuite } from "../eval/scripts/lib/suite.mjs";
@@ -36,7 +36,7 @@ test("linked: pruned variants are shorter, deterministic and keep examples, gram
   const base = buildPrompt(schema);
   const q = "Who funded Peter Donebauer?";
   let previous = Infinity;
-  for (const name of variantNames().filter((n) => n !== "run14")) {
+  for (const name of variantNames().filter((n) => n !== "run14" && !needsPool(n))) {
     const v = buildPromptVariant(schema, name, { db });
     const m = v.messages(q);
     assert.ok(v.charsFor(q) < 0.65 * base.chars, `${name}: ${v.charsFor(q)} chars`);

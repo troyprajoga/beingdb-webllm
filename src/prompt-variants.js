@@ -9,18 +9,27 @@
 //                predicate by name only. Rules and examples unchanged.
 //   pruned-lean  pruned, and the full lines drop their example fact; the name-only list
 //                keeps only predicates with at least 2 facts.
+//   pruned-dyn   pruned, with the 15 fixed examples replaced by the 3 fixed UNSUPPORTED ones
+//                plus the 6 pool questions most like the question (src/retrieve.js).
+//   pruned-dyn-plus  pruned, all 15 fixed examples kept, plus the 4 most similar pool questions.
+//
+// Retrieved examples come only from the pool passed in (benchmarks: the 20 dev
+// questions, eval/splits/exp2-dev-examples.json), never the question itself.
 //
 // The pruned prompts change with the question, so prompt.messages(question)
 // builds the system message per question; prompt.selection(question) says
 // which predicates were shown in full and why (recorded with each result).
-import { buildPrompt, RULES, PROMPT_VERSION } from "./prompt.js";
+import { buildPrompt, parseReply, EXAMPLES, RULES, PROMPT_VERSION } from "./prompt.js";
 import { literal } from "./schema.js";
 import { buildLinker } from "./prune.js";
+import { buildRetriever } from "./retrieve.js";
 
 export const PROMPT_VARIANTS = {
   run14: { version: PROMPT_VERSION },
   pruned: { version: "nl2dsl-prompt/exp2-pruned-1", k: 8, exampleFacts: true, restMinFacts: 1 },
   "pruned-lean": { version: "nl2dsl-prompt/exp2-pruned-lean-1", k: 8, exampleFacts: false, restMinFacts: 2 },
+  "pruned-dyn": { version: "nl2dsl-prompt/exp2-pruned-dyn-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 6, fixed: "unsupported" } },
+  "pruned-dyn-plus": { version: "nl2dsl-prompt/exp2-pruned-dyn-plus-1", k: 8, exampleFacts: true, restMinFacts: 1, retrieve: { k: 4, fixed: "all" } },
 };
 export const DEFAULT_VARIANT = "run14";
 
@@ -37,13 +46,18 @@ export function variantNames() {
   return Object.keys(PROMPT_VARIANTS);
 }
 
-// schema: buildSchema(db); db is needed for the pruned variants (value index).
-export function buildPromptVariant(schema, variant = DEFAULT_VARIANT, { db, k } = {}) {
+// Does this variant need an example pool?
+export const needsPool = (variant) => !!PROMPT_VARIANTS[variant]?.retrieve;
+
+// schema: buildSchema(db); db is needed for the pruned variants (value index);
+// pool ([{ id, q, a }]) for the variants with retrieved examples.
+export function buildPromptVariant(schema, variant = DEFAULT_VARIANT, { db, k, pool } = {}) {
   const spec = PROMPT_VARIANTS[variant];
   if (!spec) throw new Error(`unknown prompt variant '${variant}' (expected ${variantNames().join(", ")})`);
   const base = buildPrompt(schema);
-  if (variant === "run14") return { ...base, variant, version: spec.version, selection: () => null };
+  if (variant === "run14") return { ...base, variant, version: spec.version, selection: () => null, examplesFor: () => null };
   if (!db) throw new Error(`prompt variant '${variant}' needs the BeingDB handle`);
+  if (spec.retrieve && !pool?.length) throw new Error(`prompt variant '${variant}' needs an example pool`);
 
   const K = k ?? spec.k;
   const preds = schema.meta.predicates;
@@ -76,8 +90,17 @@ export function buildPromptVariant(schema, variant = DEFAULT_VARIANT, { db, k } 
     );
   };
   const system = (question) => `${PRUNED_RULES}\n\n${schemaText(question)}`;
-  const shots = base.messages("").slice(1, -1);
-  const shotChars = shots.reduce((n, m) => n + m.content.length, 0);
+  const retriever = spec.retrieve ? buildRetriever(pool) : null;
+  const fixed = spec.retrieve?.fixed === "unsupported" ? EXAMPLES.filter((e) => parseReply(e.a).status === "unsupported") : EXAMPLES;
+  // Retrieved examples, best first (null when the variant has none).
+  const examplesFor = (question) => retriever?.select(question, spec.retrieve.k) ?? null;
+  // The most similar example goes last, next to the question.
+  const shotsFor = (question) =>
+    [...fixed, ...(examplesFor(question) ?? []).reverse()].flatMap((e) => [
+      { role: "user", content: e.q },
+      { role: "assistant", content: e.a },
+    ]);
+  const shotChars = (question) => shotsFor(question).reduce((n, m) => n + m.content.length, 0);
 
   return {
     ...base,
@@ -87,9 +110,11 @@ export function buildPromptVariant(schema, variant = DEFAULT_VARIANT, { db, k } 
     // For records and hashes: the system message for a placeholder question.
     system: system("<question>"),
     systemFor: system,
-    messages: (question) => [{ role: "system", content: system(question) }, ...shots, { role: "user", content: question }],
+    messages: (question) => [{ role: "system", content: system(question) }, ...shotsFor(question), { role: "user", content: question }],
     selection,
-    chars: system("<question>").length + shotChars,
-    charsFor: (question) => system(question).length + shotChars,
+    examplesFor,
+    fixedExamples: fixed.length,
+    chars: system("<question>").length + shotChars("<question>"),
+    charsFor: (question) => system(question).length + shotChars(question),
   };
 }
