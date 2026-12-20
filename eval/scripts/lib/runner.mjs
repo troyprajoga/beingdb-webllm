@@ -47,6 +47,9 @@ export const DEFAULTS = {
   promptVariant: "run14",
   // Decoding constraint (Experiment 2, step 4): none, base or strict.
   grammar: DEFAULT_GRAMMAR,
+  // Self-consistency voting (Experiment 2, step 5): candidates per question; 1 = no voting.
+  votes: 1,
+  voteTemperature: 0.7,
   condition: "baseline",
   output: RESULTS_DIR,
   questions: DEFAULT_QUESTIONS,
@@ -54,7 +57,7 @@ export const DEFAULTS = {
 };
 
 // Settings that change what the model is asked or how it decodes.
-const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "split", "contextWindow", "promptVariant", "grammar"];
+const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "split", "contextWindow", "promptVariant", "grammar", "votes", "voteTemperature"];
 // Settings that change how replies are checked and repaired (not the prompt or decoding).
 const PIPELINE_KEYS = ["repairPolicy"];
 
@@ -452,6 +455,10 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
         smoke.error ? `smoke generation failed: ${smoke.error}` : `context window ${smoke.contextWindow} is too small (~${smoke.estimatedTokensNeeded} tokens needed with ${o.repairAttempts} repairs)`,
       );
     log(`Smoke generation OK (${smoke.usage?.prompt_tokens} prompt tokens, context window ${smoke.contextWindow ?? "?"}, ${fmt(smoke.ms / 1000, 1)} s)`);
+    if (o.votes > 1) {
+      const r = (meta.model.promptReuse = await page.evaluate(() => window.bench.checkRewind()));
+      log(`Prompt reuse between votes: ${r.rewound && r.same ? `on, same greedy reply (full read ${fmt(r.fullMs / 1000, 1)} s, reused ${fmt(r.rewoundMs / 1000, 1)} s)` : `off (${r.disabled ?? "not rewound"}); every vote reads the whole prompt`}`);
+    }
     if (o.probe) {
       meta.status = "probe_ok";
       return { dir, status: meta.status, meta };
@@ -476,7 +483,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
           rec = await withTimeout(
             page.evaluate(([it, opts]) => window.bench.runQuestion(it, opts), [
               item,
-              { maxRepairs: o.repairAttempts, temperature: o.temperature, repairTemperature: o.repairTemperature, repairPolicy: o.repairPolicy, label },
+              { maxRepairs: o.repairAttempts, temperature: o.temperature, repairTemperature: o.repairTemperature, repairPolicy: o.repairPolicy, label, votes: o.votes, voteTemperature: o.voteTemperature },
             ]),
             o.questionTimeout * 1000,
             `question ${item.id}`,

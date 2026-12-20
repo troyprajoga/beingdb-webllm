@@ -4,6 +4,7 @@
 import { setupDatabase } from "../../src/setup.js";
 import { WebLLMGenerator, prebuiltModels } from "../../src/generator.js";
 import { ask } from "../../src/pipeline.js";
+import { askVoting } from "../../src/vote.js";
 import { analyseQuestion, analyseError, buildAnalysisContext, sha256 } from "./analysis.js";
 import { EXAMPLES, RULES } from "../../src/prompt.js";
 import { needsPool } from "../../src/prompt-variants.js";
@@ -239,7 +240,12 @@ window.bench = {
     return out;
   },
 
-  async runQuestion(item, { maxRepairs, temperature, repairTemperature, repairPolicy = "model", label }) {
+  // Voting: can the prompt be reused between votes, and is the reply the same?
+  checkRewind() {
+    return state.generator.checkRewind(state.prompt.messages(EXAMPLES[3].q), state.prompt.format);
+  },
+
+  async runQuestion(item, { maxRepairs, temperature, repairTemperature, repairPolicy = "model", label, votes = 1, voteTemperature }) {
     const { db, schema, prompt, ctx, generator } = state;
     // BeingDB (WasmGC) shares the JS heap with WebLLM and the analysis code. Collecting their
     // garbage just before each pipeline BeingDB call keeps GC pauses out of the timed call.
@@ -253,8 +259,34 @@ window.bench = {
     const started = new Date().toISOString();
     let record;
     try {
-      const run = await ask({ question: item.question, generator, db: pipelineDb, schema, prompt, maxRepairs, temperature, repairTemperature, repairPolicy });
+      const options = { question: item.question, generator, db: pipelineDb, schema, prompt, maxRepairs, temperature, repairTemperature, repairPolicy };
+      const run = votes > 1 ? await askVoting({ ...options, votes, voteTemperature }) : await ask(options);
       record = await analyseQuestion({ item, run, db, schema, ctx });
+      if (run.voting) {
+        // Score every candidate too (after the timed part), so smaller numbers of votes can be read off one run.
+        const { runs, ballots, ...voting } = run.voting;
+        const candidates = [];
+        for (const [i, r] of runs.entries()) {
+          const a = await analyseQuestion({ item, run: r, db, schema, ctx });
+          candidates.push({
+            kind: ballots[i].kind,
+            key: ballots[i].key && (await sha256(ballots[i].key)),
+            correct: item.reference ? !!a.score.correct : r.outcome === "unsupported",
+            failure: a.failure?.category ?? null,
+            replies: r.attempts.map((x) => x.raw),
+            dsl: r.attempts.at(-1).reply.dsl ?? null,
+            rows: r.attempts.at(-1).db?.response.count ?? null,
+            callMs: r.attempts.map((x) => x.llmMs),
+            llmMs: r.llmMs,
+            dbMs: r.dbMs,
+            totalMs: r.totalMs,
+            modelCalls: r.calls.model,
+            modelRepairs: r.calls.modelRepair,
+            path: r.path,
+          });
+        }
+        record.voting = { ...voting, candidates };
+      }
     } catch (e) {
       log(`${item.id}: ${e.message}`);
       record = await analyseError({ item, error: e, attempts: e.attempts || [], db });

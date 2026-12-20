@@ -153,3 +153,22 @@ Three variants, each on top of `pruned-dyn-plus`:
 `strict` allows a name at any atom position, not only where it occurs, so BeingDB can
 still prove and repair swapped arguments. It cannot express a name the data does not
 have, so a question about an unknown name must be refused or will use another name.
+
+## Experiment 2, step 5: repair and voting
+
+`--votes <n>` asks each question n times and keeps the most common BeingDB result
+(`src/vote.js`). Candidate 1 is the usual greedy one; the others are sampled at
+`--vote-temperature` (0.7) with seeds seed+1, seed+2, ... Use it with
+`--repair-policy db-guided`, which also asks the model again when BeingDB proves an
+empty result wrong.
+
+- Votes compare returned rows, not query text; names and order do not matter, columns do.
+- Candidates that fail or return nothing (or a count of 0) have no vote.
+- Refusing needs more votes than all answers together. Ties go to the earlier candidate.
+- Every candidate is recorded and scored under `voting.candidates`, so the result for
+  fewer votes can be read off the same run (candidates 1..k are the k-vote run).
+
+Votes reuse the prompt: WebLLM's cache is cut back to just before the question
+(`rewindTo` in `src/generator.js`), so an extra vote takes ~0.6 s instead of ~5.5 s here.
+Each run first checks that a reused prompt gives the same greedy reply as a full read
+and turns reuse off if not (`model.promptReuse` in run.json).

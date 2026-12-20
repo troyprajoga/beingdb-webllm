@@ -18,6 +18,8 @@ export const OPTIONS = {
   final: { type: "boolean" },
   prompt: { type: "string" },
   grammar: { type: "string" },
+  votes: { type: "string" },
+  "vote-temperature": { type: "string" },
   output: { type: "string" },
   seed: { type: "string" },
   temperature: { type: "string" },
@@ -64,6 +66,8 @@ export const HELP = `Options (defaults reproduce the run-8 baseline configuratio
                             (src/prompt-variants.js; see: node eval/show-prompt.mjs --prompt <variant>)
   --grammar <mode>          decoding constraint: none, base (DSL shape, real predicates), strict
                             (base, and only names that exist in the data) [base]
+  --votes <n>               ask n times and keep the most common BeingDB result (src/vote.js) [1]
+  --vote-temperature <x>    temperature of candidates 2..n (candidate 1 is the usual greedy one) [0.7]
   --output <dir>            where run directories are written [eval/results/benchmarks]
   --seed <n>                [${DEFAULTS.seed}]
   --temperature <x>         first-attempt temperature [${DEFAULTS.temperature}]
@@ -106,6 +110,8 @@ export function toOptions(values) {
     final: values.final,
     promptVariant: values.prompt,
     grammar: values.grammar,
+    votes: num(values.votes),
+    voteTemperature: num(values["vote-temperature"]),
     output: values.output,
     seed: num(values.seed),
     temperature: num(values.temperature),
@@ -132,6 +138,7 @@ export function toOptions(values) {
   for (const [k, v] of Object.entries(o)) if (typeof v === "number" && !Number.isFinite(v)) throw new Error(`--${k}: not a number`);
   if (o.seed !== undefined && !Number.isInteger(o.seed)) throw new Error("--seed must be an integer");
   if (o.contextWindow !== undefined && !(Number.isInteger(o.contextWindow) && o.contextWindow >= 1024)) throw new Error("--context-window must be an integer >= 1024");
+  if (o.votes !== undefined && !(Number.isInteger(o.votes) && o.votes >= 1)) throw new Error("--votes must be a positive integer");
   if (o.runs !== undefined && !(Number.isInteger(o.runs) && o.runs >= 1)) throw new Error("--runs must be a positive integer");
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 }
