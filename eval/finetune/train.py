@@ -134,6 +134,7 @@ def main():
                 e = {"step": step, "loss": sum(running) / len(running), "minutes": (time.time() - t0) / 60, "peakGB": torch.cuda.max_memory_allocated() / 1e9}
                 if step % 200 == 0 or step == total:
                     e["validLoss"] = validate()
+                    model.save_pretrained(out / "checkpoint")  # weights only, in case a long run is cut short
                 running = []
                 log["history"].append(e)
                 print(e, flush=True)
