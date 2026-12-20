@@ -77,7 +77,7 @@ export const HELP = `Options (defaults reproduce the run-8 baseline configuratio
   --escalate-to <id>        cascade: --model answers first, this model answers when a warning sign
                             fires (src/cascade.js); both stay loaded
   --escalate-on <list>      warning signs: failed,empty,confidence,disagree [all]
-  --min-logprob <x>         threshold of the confidence sign [-1]
+  --min-logprob=<x>         threshold of the confidence sign (negative, so keep the "=") [-1]
   --fast-repairs <n>        repairs the fast model may use before it counts as failed [--repair-attempts]
   --output <dir>            where run directories are written [eval/results/benchmarks]
   --seed <n>                [${DEFAULTS.seed}]
