@@ -16,6 +16,8 @@
     "models": "node eval/scripts/models.mjs",
     "compare": "node eval/scripts/compare.mjs",
     "export-results": "node eval/scripts/export-results.mjs",
+    "prompt:show": "node eval/show-prompt.mjs",
+    "prune:check": "node eval/scripts/prune-check.mjs",
     "report": "node eval/scripts/report.mjs"
   },
   "dependencies": {

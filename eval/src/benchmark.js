@@ -5,7 +5,7 @@ import { setupDatabase } from "../../src/setup.js";
 import { WebLLMGenerator, prebuiltModels } from "../../src/generator.js";
 import { ask } from "../../src/pipeline.js";
 import { analyseQuestion, analyseError, buildAnalysisContext, sha256 } from "./analysis.js";
-import { EXAMPLES, RULES, PROMPT_VERSION } from "../../src/prompt.js";
+import { EXAMPLES, RULES } from "../../src/prompt.js";
 import { collectEnvironment } from "../../src/environment.js";
 
 const $ = (id) => document.getElementById(id);
@@ -32,7 +32,9 @@ const hiddenMs = () => hiddenTotal + (hiddenSince !== null ? performance.now() -
 
 const state = {};
 const ready = (async () => {
-  const { db, summary, timings, schema, prompt } = await setupDatabase(log);
+  // The runner chooses the prompt variant with ?prompt=<name> (default: run14).
+  const promptVariant = new URLSearchParams(location.search).get("prompt") || undefined;
+  const { db, summary, timings, schema, prompt } = await setupDatabase(log, { promptVariant });
   const t = performance.now();
   const ctx = buildAnalysisContext(db, schema);
   timings.analysisContextMs = performance.now() - t;
@@ -42,7 +44,11 @@ const ready = (async () => {
 async function promptInfo() {
   const { prompt, schema } = state;
   return {
-    version: PROMPT_VERSION,
+    version: prompt.version,
+    variant: prompt.variant,
+    // Pruned variants: chars is for a placeholder question; per-question sizes are in each record's prompt field.
+    perQuestion: !!prompt.systemFor,
+    k: prompt.k ?? null,
     chars: prompt.chars,
     fewShotExamples: EXAMPLES.length,
     sha256: {
@@ -240,6 +246,13 @@ window.bench = {
       log(`${item.id}: ${e.message}`);
       record = await analyseError({ item, error: e, attempts: e.attempts || [], db });
     }
+    if (prompt.systemFor)
+      record.prompt = {
+        variant: prompt.variant,
+        chars: prompt.charsFor(item.question),
+        systemSha256: await sha256(prompt.systemFor(item.question)),
+        shownInFull: prompt.selection(item.question),
+      };
     record.page = {
       started,
       gcBeforeBeingDBQuery,

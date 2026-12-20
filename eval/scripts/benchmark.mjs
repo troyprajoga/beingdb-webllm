@@ -14,6 +14,9 @@ export const OPTIONS = {
   port: { type: "string" },
   questions: { type: "string" },
   ids: { type: "string" },
+  split: { type: "string" },
+  final: { type: "boolean" },
+  prompt: { type: "string" },
   output: { type: "string" },
   seed: { type: "string" },
   temperature: { type: "string" },
@@ -51,6 +54,11 @@ export const HELP = `Options (defaults reproduce the run-8 baseline configuratio
   --port <n>                local server port; keep it fixed so the model cache is reused [${DEFAULTS.port}]
   --questions <path>        question file [eval/questions.json = suite rewind-nl2dsl-v1]
   --ids <e01,m02,...>       run only these questions (marks the run partial)
+  --split dev|test          Experiment 2 split (eval/splits/exp2.json): dev = the 20 tuning questions;
+                            test = the 46 held-out ones, refused unless --final is also given
+  --final                   confirm a --split test run (final scores only, after tuning)
+  --prompt <variant>        prompt variant: run14 (baseline), pruned, pruned-lean [run14]
+                            (src/prompt-variants.js; see: node eval/show-prompt.mjs --prompt <variant>)
   --output <dir>            where run directories are written [eval/results/benchmarks]
   --seed <n>                [${DEFAULTS.seed}]
   --temperature <x>         first-attempt temperature [${DEFAULTS.temperature}]
@@ -89,6 +97,9 @@ export function toOptions(values) {
     port: num(values.port),
     questions: values.questions,
     ids: values.ids,
+    split: values.split,
+    final: values.final,
+    promptVariant: values.prompt,
     output: values.output,
     seed: num(values.seed),
     temperature: num(values.temperature),

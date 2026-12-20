@@ -66,3 +66,39 @@ npm run benchmark:matrix -- --models eval/models/toolkit-pilot.json --questions 
 ```
 
 Keep the browser window visible and the laptop on mains power during a run.
+
+## Experiment 2, step 1: shorter prompt with schema pruning
+
+Prompt variants live in `src/prompt-variants.js`; choose one with `--prompt`.
+
+| Variant | What changes | Prompt size (dev mean) |
+|---|---|---|
+| `run14` (default) | nothing: the baseline prompt, byte for byte | 11,520 chars (~3,300 tokens) |
+| `pruned` | the 5 type predicates on one line; the 8 predicates that best match the question in full (roles, description, example fact); every other predicate by name only | ~6,800 chars (59%) |
+| `pruned-lean` | as `pruned`, without example facts, and the name list drops 1-fact predicates | ~5,600 chars (49%) |
+
+Rules, few-shot examples, grammars and repair messages are unchanged, so a
+difference comes from the schema part alone. The grammar still allows every
+predicate, so a predicate listed by name only can still be used.
+
+How predicates are chosen (`src/prune.js`, nothing learned): question word
+stems against each predicate's name (weight 3), roles and description
+(weight 1), weighted by rarity across predicates; names in the question that are
+real atoms in the data (peter_donebauer) boost the predicates they occur in;
+a small prior for predicates with many facts; and picks are greedy, a question
+word already covered counting half as much each time, so "year" does not fill
+the list with year_* predicates.
+
+Offline check, no model (dev questions only): `npm run prune:check -- --verbose`.
+At k=8 every predicate the 17 answerable dev references use is shown in full (22/22).
+
+Dev/test split: `eval/splits/exp2.json`. `--split dev` runs the 20 tuning
+questions; `--split test` (the 46 held-out ones) is refused unless `--final`
+is added, which is only for the final scores. Dev runs are partial, so the
+report needs `--include-partial`.
+
+```powershell
+npm run prompt:show -- --prompt pruned --question "Who funded Peter Donebauer?"
+npm run benchmark -- --model Llama-3.2-3B-Instruct-q4f16_1-MLC --questions $q --split dev --prompt pruned --repair-policy proven-only --context-window 6144 --machine $m --condition exp2-s1-pruned
+npm run report -- --include-partial
+```

@@ -1,0 +1,6 @@
+{
+  "description": "Experiment 2 dev/test split of eval/questions-v4.json (66 questions), made 18 Dec 2026 with seed 2026, stratified by difficulty x 7 Nov baseline correctness, exactly 2 vague questions in dev. Tune prompts, pruning, few-shot examples, grammars and repair rules on dev only; report final scores on test only. Test = every question not in dev.",
+  "suite": "eval/questions-v4.json",
+  "seed": 2026,
+  "dev": ["a03", "a04", "e04", "e09", "e11", "e12", "e13", "e16", "h03", "h04", "m03", "m09", "m10", "m14", "s03", "s05", "s06", "u02", "u12", "u13"]
+}

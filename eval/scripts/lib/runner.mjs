@@ -18,6 +18,9 @@ import { RESULT_SCHEMA, RESULTS_DIR, groupByTrial } from "./runs.mjs";
 import { modelSpecificRequest } from "../../../src/generator.js";
 import { ANALYSIS_VERSION } from "../../src/analysis.js";
 import { REPAIR_POLICIES, MAX_DETERMINISTIC_PASSES, resolveRepairPolicy } from "../../../src/pipeline.js";
+import { variantNames } from "../../../src/prompt-variants.js";
+import { splitIds } from "./split.mjs";
+
 
 // Defaults reproduce the final experiment configuration (run 8).
 export const DEFAULTS = {
@@ -40,6 +43,8 @@ export const DEFAULTS = {
   allowSoftwareGpu: false,
   questionTimeout: 600,
   contextWindow: undefined,
+  // Experiment 2 prompt variant (src/prompt-variants.js); run14 = the baseline prompt.
+  promptVariant: "run14",
   condition: "baseline",
   output: RESULTS_DIR,
   questions: DEFAULT_QUESTIONS,
@@ -47,7 +52,7 @@ export const DEFAULTS = {
 };
 
 // Settings that change what the model is asked or how it decodes.
-const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "contextWindow"];
+const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "split", "contextWindow", "promptVariant"];
 // Settings that change how replies are checked and repaired (not the prompt or decoding).
 const PIPELINE_KEYS = ["repairPolicy"];
 
@@ -223,6 +228,8 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
   } catch (e) {
     throw new BenchmarkError("setup_failed", e.message);
   }
+  if (!variantNames().includes(o.promptVariant))
+    throw new BenchmarkError("setup_failed", `--prompt must be one of ${variantNames().join(", ")}, not '${o.promptVariant}'`);
   if (!o.model) throw new BenchmarkError("setup_failed", "--model <WebLLM model id> is required (list them with: npm run models)");
   if (!(o.browser in CHANNELS)) throw new BenchmarkError("setup_failed", `--browser must be one of ${Object.keys(CHANNELS).join(", ")}`);
   const record = await modelRecord(o.model);
@@ -235,7 +242,15 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
   } catch (e) {
     throw new BenchmarkError("setup_failed", e.message);
   }
-  const ids = o.ids ? String(o.ids).split(",").map((s) => s.trim()) : null;
+  if (o.split && o.ids) throw new BenchmarkError("setup_failed", "use --split or --ids, not both");
+  let ids = o.ids ? String(o.ids).split(",").map((s) => s.trim()) : null;
+  if (o.split) {
+    try {
+      ids = splitIds(o.split, suite.items, { final: o.final });
+    } catch (e) {
+      throw new BenchmarkError("setup_failed", e.message);
+    }
+  }
   const unknownIds = ids?.filter((id) => !suite.items.some((i) => i.id === id)) ?? [];
   if (unknownIds.length) throw new BenchmarkError("setup_failed", `unknown question id(s): ${unknownIds.join(", ")}`);
   const items = ids ? suite.items.filter((i) => ids.includes(i.id)) : suite.items;
@@ -269,6 +284,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
       itemsSha256: suite.itemsSha256,
       environmentFingerprint: suite.environmentFingerprint,
       partial: items.length !== suite.items.length,
+      split: o.split ?? null,
       questionIds: items.map((i) => i.id),
     },
     model: { id: o.model, label: o.modelLabel ?? null, record, load: null, smoke: null, warmup: null },
@@ -358,7 +374,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     page.on("console", (m) => browserLog.write(`[${m.type()}] ${m.text()}\n`));
     page.on("pageerror", (e) => browserLog.write(`[pageerror] ${e.message}\n`));
     page.on("crash", () => (crashed = true));
-    await page.goto(`${origin}/eval/benchmark.html`);
+    await page.goto(`${origin}/eval/benchmark.html?prompt=${encodeURIComponent(o.promptVariant)}`);
     await page.bringToFront();
     await page.waitForFunction(() => window.bench);
     await page.evaluate(() => window.bench.ready);
