@@ -27,6 +27,7 @@
 // which predicates were shown in full and why (recorded with each result).
 import { buildPrompt, parseReply, EXAMPLES, RULES, PROMPT_VERSION } from "./prompt.js";
 import { literal } from "./schema.js";
+import { buildGrammar, packAtoms } from "./grammar.js";
 import { buildLinker } from "./prune.js";
 import { buildRetriever } from "./retrieve.js";
 import { buildGapFinder, gapNote } from "./gaps.js";
@@ -66,6 +67,25 @@ const GAP_RULE = `
 
 export function variantNames() {
   return Object.keys(PROMPT_VARIANTS);
+}
+
+// Experiment 2, step 4: how decoding is constrained (the prompt does not change).
+//   none    free text; the reply is parsed afterwards
+//   base    the DSL's shape with real predicate names, or UNSUPPORTED (every run before step 4)
+//   strict  base, and names must exist in the pack and the first clause must be a predicate
+export const GRAMMARS = ["none", "base", "strict"];
+export const DEFAULT_GRAMMAR = "base";
+export function withGrammar(prompt, grammar, { db, schema }) {
+  if (!GRAMMARS.includes(grammar)) throw new Error(`unknown grammar '${grammar}' (expected ${GRAMMARS.join(", ")})`);
+  if (grammar === "base") return { ...prompt, grammarMode: grammar };
+  if (grammar === "none") return { ...prompt, grammarMode: grammar, format: undefined, fixFormat: undefined };
+  const atoms = packAtoms(db, schema.meta);
+  return {
+    ...prompt,
+    grammarMode: grammar,
+    format: { type: "grammar", grammar: buildGrammar(schema.meta, { atoms }) },
+    fixFormat: { type: "grammar", grammar: buildGrammar(schema.meta, { atoms, allowUnsupported: false }) },
+  };
 }
 
 // Does this variant need an example pool?

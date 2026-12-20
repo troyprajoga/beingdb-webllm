@@ -62,7 +62,7 @@ export async function ask({
   const steps = [];
   let format = prompt.format;
   for (let i = 0; i <= maxRepairs; i++) {
-    const grammar = format === prompt.format ? "query_or_unsupported" : "query_only";
+    const grammar = !format ? "none" : format === prompt.format ? "query_or_unsupported" : "query_only";
     let gen;
     onProgress?.({ attempt: i + 1, repair: i > 0 });
     try {

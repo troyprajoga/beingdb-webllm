@@ -1,17 +1,17 @@
 // Shared page bootstrap: BeingDB + live schema + prompt, then the model.
 import { loadBeingDB } from "./beingdb.js";
 import { buildSchema } from "./schema.js";
-import { buildPromptVariant, DEFAULT_VARIANT } from "./prompt-variants.js";
+import { buildPromptVariant, withGrammar, DEFAULT_GRAMMAR, DEFAULT_VARIANT } from "./prompt-variants.js";
 import { WebLLMGenerator, DEFAULT_MODEL, webgpuInfo } from "./generator.js";
 
 // promptVariant: see src/prompt-variants.js (default: the run 14 prompt).
 // examplePool: [{ id, q, a }] for the variants with retrieved examples.
-export async function setupDatabase(log, { promptVariant = DEFAULT_VARIANT, examplePool } = {}) {
+export async function setupDatabase(log, { promptVariant = DEFAULT_VARIANT, examplePool, grammar = DEFAULT_GRAMMAR } = {}) {
   log("Loading BeingDB WASM and REWIND data…");
   const { db, summary, timings } = await loadBeingDB();
   const t = performance.now();
   const schema = buildSchema(db);
-  const prompt = buildPromptVariant(schema, promptVariant, { db, pool: examplePool });
+  const prompt = withGrammar(buildPromptVariant(schema, promptVariant, { db, pool: examplePool }), grammar, { db, schema });
   timings.schemaMs = performance.now() - t;
   log(
     `BeingDB ready: ${summary.predicates} predicates / ${summary.facts} facts ` +

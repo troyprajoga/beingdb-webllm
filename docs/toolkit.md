@@ -139,3 +139,17 @@ Three variants, each on top of `pruned-dyn-plus`:
   Examples get the same note, and one rule explains it. It is computed from the live
   pack; the only word list is general English. The words found are recorded in
   `prompt.gaps`.
+
+## Experiment 2, step 4: how decoding is constrained
+
+`--grammar` sets the decoding constraint; the prompt does not change.
+
+| Mode | What the model can write |
+|---|---|
+| `none` | free text, parsed afterwards |
+| `base` (default) | a query in the DSL's shape with real predicate names, or UNSUPPORTED; every run before step 4 used this |
+| `strict` | as `base`, but names must exist in the data and the first clause must be a predicate |
+
+`strict` allows a name at any atom position, not only where it occurs, so BeingDB can
+still prove and repair swapped arguments. It cannot express a name the data does not
+have, so a question about an unknown name must be refused or will use another name.

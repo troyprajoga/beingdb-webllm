@@ -18,7 +18,7 @@ import { RESULT_SCHEMA, RESULTS_DIR, groupByTrial } from "./runs.mjs";
 import { modelSpecificRequest } from "../../../src/generator.js";
 import { ANALYSIS_VERSION } from "../../src/analysis.js";
 import { REPAIR_POLICIES, MAX_DETERMINISTIC_PASSES, resolveRepairPolicy } from "../../../src/pipeline.js";
-import { variantNames } from "../../../src/prompt-variants.js";
+import { variantNames, GRAMMARS, DEFAULT_GRAMMAR } from "../../../src/prompt-variants.js";
 import { splitIds } from "./split.mjs";
 
 
@@ -45,6 +45,8 @@ export const DEFAULTS = {
   contextWindow: undefined,
   // Experiment 2 prompt variant (src/prompt-variants.js); run14 = the baseline prompt.
   promptVariant: "run14",
+  // Decoding constraint (Experiment 2, step 4): none, base or strict.
+  grammar: DEFAULT_GRAMMAR,
   condition: "baseline",
   output: RESULTS_DIR,
   questions: DEFAULT_QUESTIONS,
@@ -52,7 +54,7 @@ export const DEFAULTS = {
 };
 
 // Settings that change what the model is asked or how it decodes.
-const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "split", "contextWindow", "promptVariant"];
+const GENERATION_KEYS = ["seed", "temperature", "repairTemperature", "topP", "maxTokens", "repetitionPenalty", "repairAttempts", "questions", "ids", "split", "contextWindow", "promptVariant", "grammar"];
 // Settings that change how replies are checked and repaired (not the prompt or decoding).
 const PIPELINE_KEYS = ["repairPolicy"];
 
@@ -230,6 +232,8 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
   }
   if (!variantNames().includes(o.promptVariant))
     throw new BenchmarkError("setup_failed", `--prompt must be one of ${variantNames().join(", ")}, not '${o.promptVariant}'`);
+  if (!GRAMMARS.includes(o.grammar))
+    throw new BenchmarkError("setup_failed", `--grammar must be one of ${GRAMMARS.join(", ")}, not '${o.grammar}'`);
   if (!o.model) throw new BenchmarkError("setup_failed", "--model <WebLLM model id> is required (list them with: npm run models)");
   if (!(o.browser in CHANNELS)) throw new BenchmarkError("setup_failed", `--browser must be one of ${Object.keys(CHANNELS).join(", ")}`);
   const record = await modelRecord(o.model);
@@ -374,7 +378,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     page.on("console", (m) => browserLog.write(`[${m.type()}] ${m.text()}\n`));
     page.on("pageerror", (e) => browserLog.write(`[pageerror] ${e.message}\n`));
     page.on("crash", () => (crashed = true));
-    await page.goto(`${origin}/eval/benchmark.html?prompt=${encodeURIComponent(o.promptVariant)}`);
+    await page.goto(`${origin}/eval/benchmark.html?prompt=${encodeURIComponent(o.promptVariant)}&grammar=${o.grammar}`);
     await page.bringToFront();
     await page.waitForFunction(() => window.bench);
     await page.evaluate(() => window.bench.ready);

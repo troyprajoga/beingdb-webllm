@@ -17,6 +17,7 @@ export const OPTIONS = {
   split: { type: "string" },
   final: { type: "boolean" },
   prompt: { type: "string" },
+  grammar: { type: "string" },
   output: { type: "string" },
   seed: { type: "string" },
   temperature: { type: "string" },
@@ -61,6 +62,8 @@ export const HELP = `Options (defaults reproduce the run-8 baseline configuratio
                             pruned-dyn, pruned-dyn-plus (retrieved dev examples),
                             pruned-ref-ex, pruned-ref-note, pruned-ref (refusals) [run14]
                             (src/prompt-variants.js; see: node eval/show-prompt.mjs --prompt <variant>)
+  --grammar <mode>          decoding constraint: none, base (DSL shape, real predicates), strict
+                            (base, and only names that exist in the data) [base]
   --output <dir>            where run directories are written [eval/results/benchmarks]
   --seed <n>                [${DEFAULTS.seed}]
   --temperature <x>         first-attempt temperature [${DEFAULTS.temperature}]
@@ -102,6 +105,7 @@ export function toOptions(values) {
     split: values.split,
     final: values.final,
     promptVariant: values.prompt,
+    grammar: values.grammar,
     output: values.output,
     seed: num(values.seed),
     temperature: num(values.temperature),

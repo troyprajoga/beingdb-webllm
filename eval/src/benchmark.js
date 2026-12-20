@@ -35,6 +35,7 @@ const state = {};
 const ready = (async () => {
   // The runner chooses the prompt variant with ?prompt=<name> (default: run14).
   const promptVariant = new URLSearchParams(location.search).get("prompt") || undefined;
+  const grammar = new URLSearchParams(location.search).get("grammar") || undefined;
   // Retrieved examples: the dev questions only (no held-out question is in this file).
   let examplePool;
   if (needsPool(promptVariant)) {
@@ -42,7 +43,7 @@ const ready = (async () => {
     if (!res.ok) throw new Error(`example pool: HTTP ${res.status}`);
     examplePool = (await res.json()).examples;
   }
-  const { db, summary, timings, schema, prompt } = await setupDatabase(log, { promptVariant, examplePool });
+  const { db, summary, timings, schema, prompt } = await setupDatabase(log, { promptVariant, examplePool, grammar });
   state.examplePool = examplePool ?? null;
   const t = performance.now();
   const ctx = buildAnalysisContext(db, schema);
@@ -55,6 +56,7 @@ async function promptInfo() {
   return {
     version: prompt.version,
     variant: prompt.variant,
+    grammarMode: prompt.grammarMode,
     // Pruned variants: chars is for a placeholder question; per-question sizes are in each record's prompt field.
     perQuestion: !!prompt.systemFor,
     k: prompt.k ?? null,
@@ -68,11 +70,11 @@ async function promptInfo() {
       schemaText: await sha256(schema.text),
       systemPrompt: await sha256(prompt.system),
       messages: await sha256(JSON.stringify(prompt.messages("<question>"))),
-      grammar: await sha256(prompt.format.grammar),
-      fixGrammar: await sha256(prompt.fixFormat.grammar),
+      grammar: prompt.format ? await sha256(prompt.format.grammar) : null,
+      fixGrammar: prompt.fixFormat ? await sha256(prompt.fixFormat.grammar) : null,
     },
     schemaStats: schema.stats,
-    text: { system: prompt.system, examples: EXAMPLES, grammar: prompt.format.grammar, fixGrammar: prompt.fixFormat.grammar },
+    text: { system: prompt.system, examples: EXAMPLES, grammar: prompt.format?.grammar ?? null, fixGrammar: prompt.fixFormat?.grammar ?? null },
   };
 }
 
