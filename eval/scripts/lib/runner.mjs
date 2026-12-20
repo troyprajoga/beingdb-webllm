@@ -50,6 +50,8 @@ export const DEFAULTS = {
   // Self-consistency voting (Experiment 2, step 5): candidates per question; 1 = no voting.
   votes: 1,
   voteTemperature: 0.7,
+  // Record the probability of each reply token (Experiment 2, step 6).
+  confidence: false,
   condition: "baseline",
   output: RESULTS_DIR,
   questions: DEFAULT_QUESTIONS,
@@ -426,7 +428,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     await new Promise((r) => setTimeout(r, 3000));
     sampler.setPhase("load");
 
-    const generation = { seed: o.seed, maxTokens: o.maxTokens, repetitionPenalty: o.repetitionPenalty, topP: o.topP, contextWindow: o.contextWindow };
+    const generation = { seed: o.seed, maxTokens: o.maxTokens, repetitionPenalty: o.repetitionPenalty, topP: o.topP, contextWindow: o.contextWindow, confidence: o.confidence };
     if (o.cold) log("Cold-cache run: deleting this model from the browser cache first (it will be downloaded again).");
     const load = await page.evaluate(([id, opts]) => window.bench.loadModel(id, opts), [o.model, { generation, cold: o.cold }]);
     meta.model.load = load;

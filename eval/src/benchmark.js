@@ -276,6 +276,8 @@ window.bench = {
             replies: r.attempts.map((x) => x.raw),
             dsl: r.attempts.at(-1).reply.dsl ?? null,
             rows: r.attempts.at(-1).db?.response.count ?? null,
+            confidence: r.attempts[0].confidence ?? null,
+            firstKind: r.attempts[0].reply.status === "unsupported" ? "refuse" : r.attempts[0].db?.status ?? "failed",
             callMs: r.attempts.map((x) => x.llmMs),
             llmMs: r.llmMs,
             dbMs: r.dbMs,

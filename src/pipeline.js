@@ -75,7 +75,7 @@ export async function ask({
     }
     steps.push({ kind: i === 0 ? "model" : "model_repair", ms: gen.ms });
     const reply = parseReply(gen.text);
-    const attempt = { raw: gen.text, reply, llmMs: gen.ms, usage: gen.usage, finish: gen.finish, grammar, request: gen.request };
+    const attempt = { raw: gen.text, reply, llmMs: gen.ms, usage: gen.usage, finish: gen.finish, grammar, request: gen.request, ...(gen.confidence ? { confidence: gen.confidence } : {}) };
     attempts.push(attempt);
     if (reply.status === "unsupported") break;
     // Run 9's step: BeingDB.query validates and executes; any error goes back to

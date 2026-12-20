@@ -18,6 +18,13 @@ export function modelSpecificRequest(modelId) {
   return modelId.startsWith("Qwen3") ? { extra_body: { enable_thinking: false } } : {};
 }
 
+// min/mean log probability of the reply's tokens, among the tokens the grammar allowed.
+export function summariseLogprobs(content) {
+  const l = (content ?? []).map((t) => t.logprob).filter(Number.isFinite);
+  if (!l.length) return null;
+  return { min: Math.min(...l), mean: l.reduce((a, b) => a + b, 0) / l.length, tokens: l.length };
+}
+
 export class WebLLMGenerator {
   constructor(modelId = DEFAULT_MODEL, options = {}) {
     this.modelId = modelId;
@@ -69,6 +76,10 @@ export class WebLLMGenerator {
       max_tokens: maxTokens,
       ...(topP !== undefined ? { top_p: topP } : {}),
       ...modelSpecificRequest(this.modelId),
+      // Token confidence. WebLLM divides by the temperature before it reports
+      // probabilities, so at temperature 0 they are all 1: take the top token at
+      // temperature 1 instead (same greedy reply, real probabilities).
+      ...(this.options.confidence ? { logprobs: true, ...(temperature === 0 ? { temperature: 1, top_p: 1e-6 } : {}) } : {}),
     };
     const t = performance.now();
     if (!rewind) this.mark = null; // this request may replace what is in the cache
@@ -90,7 +101,8 @@ export class WebLLMGenerator {
       r = await create();
     }
     if (rewind && !rewound) this.markPrompt(messages, r.usage);
-    return { rewound, text: r.choices[0].message.content, finish: r.choices[0].finish_reason, ms: performance.now() - t, usage: r.usage, request };
+    const confidence = this.options.confidence ? summariseLogprobs(r.choices[0].logprobs?.content) : undefined;
+    return { confidence, rewound, text: r.choices[0].message.content, finish: r.choices[0].finish_reason, ms: performance.now() - t, usage: r.usage, request };
   }
 
   // ---- Asking the same prompt again without reading it again (voting) ----

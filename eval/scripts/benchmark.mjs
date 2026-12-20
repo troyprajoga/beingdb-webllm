@@ -20,6 +20,7 @@ export const OPTIONS = {
   grammar: { type: "string" },
   votes: { type: "string" },
   "vote-temperature": { type: "string" },
+  confidence: { type: "boolean" },
   output: { type: "string" },
   seed: { type: "string" },
   temperature: { type: "string" },
@@ -68,6 +69,7 @@ export const HELP = `Options (defaults reproduce the run-8 baseline configuratio
                             (base, and only names that exist in the data) [base]
   --votes <n>               ask n times and keep the most common BeingDB result (src/vote.js) [1]
   --vote-temperature <x>    temperature of candidates 2..n (candidate 1 is the usual greedy one) [0.7]
+  --confidence              record token probabilities for each candidate (with --votes)
   --output <dir>            where run directories are written [eval/results/benchmarks]
   --seed <n>                [${DEFAULTS.seed}]
   --temperature <x>         first-attempt temperature [${DEFAULTS.temperature}]
@@ -112,6 +114,7 @@ export function toOptions(values) {
     grammar: values.grammar,
     votes: num(values.votes),
     voteTemperature: num(values["vote-temperature"]),
+    confidence: values.confidence,
     output: values.output,
     seed: num(values.seed),
     temperature: num(values.temperature),
